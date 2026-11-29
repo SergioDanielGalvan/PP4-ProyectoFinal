@@ -3,6 +3,10 @@
 //
 //   node scripts/crear-usuario.js --usuario sergio --nombre "Sergio Galván" --rol general
 //   node scripts/crear-usuario.js --usuario ana --rol admin --empresa 2
+//   node scripts/crear-usuario.js --usuario sergio --desbloquear
+//
+// --desbloquear no crea nada: levanta el bloqueo por claves erróneas de un usuario
+// que ya existe (por si el bloqueado es el único administrador general).
 //
 // Roles: general (administra todo el sistema), admin (administra su empresa) y
 // consulta. --empresa es el IdEmpresa (por defecto 1); la empresa tiene que existir.
@@ -30,6 +34,13 @@ function preguntarOculto(texto) {
 
 async function main() {
   const usuario = nombreUsuario(argumento('usuario'));
+  if (process.argv.includes('--desbloquear')) {
+    const u = await usuarios.buscarParaLogin(usuario);
+    if (!u) throw new Error(`No existe el usuario ${usuario}.`);
+    await usuarios.desbloquear(u.id);
+    console.log(`${usuario} desbloqueado${u.bloqueado ? '' : ' (no estaba bloqueado)'}; el contador de claves erróneas volvió a 0. Base: ${process.env.DB_HOST}.`);
+    return;
+  }
   const rol = rolValido(argumento('rol') || 'consulta');
   const nombre = argumento('nombre') || usuario;
   const empresa = empresaValida(argumento('empresa') || 1);

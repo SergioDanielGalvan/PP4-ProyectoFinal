@@ -541,3 +541,36 @@ cada empresa). Los tres roles y las reglas de arriba se mantienen; si las dos
 aplicaciones comparten la tabla `empresa` y `usuarios`, un mismo usuario
 entra a las dos con la misma clave.
 
+## 23. Tope de usuarios y bloqueo por claves erróneas, por empresa
+
+**Pedido.** Poder limitar cuántos usuarios tiene cada empresa, y bloquear a un
+usuario después de una cantidad de claves erróneas que fije cada empresa.
+
+**Modelo** (`db/11_limites.sql`): `empresa.MaxUsuarios` y `empresa.MaxIntentos`
+(NULL = sin límite; intentos por defecto 5); `usuarios.IntentosFallidos`,
+`Bloqueado` y `BloqueadoEn`. Los límites los fija sólo el administrador general.
+
+- **El tope cuenta usuarios activos**, no todos: así desactivar a alguien libera
+  el lugar sin perder su historial (los usuarios que ya ingresaron no se borran).
+  Se controla al dar de alta, al activar y al pasar un usuario activo a otra
+  empresa. Bajar el tope por debajo de los que ya hay no desactiva a nadie.
+- **El bloqueo es permanente** hasta que lo levanta un administrador de la
+  empresa (o el general). Uno temporal ya existía: el freno de 5 intentos por IP
+  en 15 minutos, en memoria. Los dos conviven: el freno temporal frena a quien
+  prueba claves desde una IP; el bloqueo protege la cuenta aunque el atacante
+  cambie de IP, y queda en la base (sobrevive a un reinicio de Render).
+- **Errores seguidos:** entrar bien pone el contador en cero.
+- **Bloqueado no entra ni con la clave correcta** y sus sesiones abiertas se
+  cierran: si alguien adivinó la clave al quinto intento, no gana nada.
+- Sólo cuenta el login. La clave que se pide de nuevo al cambiarla o al borrar un
+  período sigue contando para el freno temporal, pero no bloquea: quien la pide
+  ya tiene una sesión válida.
+- El aviso de bloqueo dice que el usuario existe. Se aceptó: sólo aparece en una
+  cuenta que ya recibió varias claves erróneas, y sin él el usuario legítimo no
+  sabría por qué no puede entrar.
+- Si el bloqueado es el único administrador general, se desbloquea desde la
+  consola: `node scripts/crear-usuario.js --usuario X --desbloquear`.
+- El contador se suma con un UPDATE y el bloqueo con otro, condicionado
+  (`WHERE Bloqueado = 0 AND IntentosFallidos >= ?`): el orden en que se evalúan
+  las asignaciones de un mismo UPDATE no es igual en MariaDB y en TiDB.
+

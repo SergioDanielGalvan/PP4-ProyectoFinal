@@ -22,7 +22,7 @@ const r = await fetch(`${API}/auth/login`, {
   body: JSON.stringify({ usuario, clave }),
 });
 const datos = await r.json();
-if (!r.ok) throw new Error(datos.error);         // 401 clave mala, 429 demasiados intentos
+if (!r.ok) throw new Error(datos.error);         // 401 clave mala, 423 usuario bloqueado, 429 demasiados intentos
 localStorage.setItem('token', datos.token);
 
 // después, en cada llamada
@@ -36,7 +36,7 @@ fetch(`${API}/impo/periodos`, { headers: { Authorization: `Bearer ${localStorage
 | `POST /auth/clave` | logueado | `actual`, `nueva` (10 a 72 caracteres, distinta de la actual) | `{ ok: true, token }`: guardar el token nuevo; los anteriores de ese usuario dejan de valer. Clave actual equivocada: 400 (cuenta para el freno de intentos del login) |
 | `GET /auth/usuarios` | general, admin | | lista de usuarios (sin claves), con `empresa`, `empresa_nombre`, `empresa_activa`. El admin ve sólo los de su empresa |
 | `POST /auth/usuarios` | general, admin | `usuario`, `nombre`, `clave`, `rol` (`general`/`admin`/`consulta`), `empresa` (sólo general; si no, la del que crea) | usuario creado (201) |
-| `PATCH /auth/usuarios/:id` | general, admin | cualquiera de `nombre`, `rol`, `activo` (`true`/`false`, sin comillas), `clave`, `empresa` (sólo general) | usuario modificado |
+| `PATCH /auth/usuarios/:id` | general, admin | cualquiera de `nombre`, `rol`, `activo` (`true`/`false`, sin comillas), `clave`, `empresa` (sólo general), `desbloquear: true` | usuario modificado |
 | `DELETE /auth/usuarios/:id` | general, admin | | `{ ok, eliminado }`. Sólo usuarios que nunca ingresaron; si ya ingresó, 409 (desactivarlo con `PATCH activo: false`) |
 
 - Roles (`db/10_empresas.sql`):
@@ -55,6 +55,19 @@ fetch(`${API}/impo/periodos`, { headers: { Authorization: `Bearer ${localStorage
 - Nadie puede eliminarse, desactivarse ni cambiarse el rol a sí mismo, y
   siempre queda al menos un administrador general activo.
 - Login: 5 intentos fallidos seguidos bloquean ese usuario desde esa IP por 15 minutos (429).
+- **Bloqueo por claves erróneas** (`db/11_limites.sql`): además, cada empresa fija
+  cuántas claves erróneas **seguidas** bloquean a un usuario (`max_intentos`, por
+  defecto 5; `null` = nunca). Bloqueado, el login responde **423** aun con la
+  clave correcta y sus tokens dejan de valer (401). No vence solo: lo levanta un
+  administrador con `PATCH ... { "desbloquear": true }` (o
+  `node scripts/crear-usuario.js --usuario X --desbloquear`). Entrar bien pone el
+  contador en cero. Sólo cuenta el login, no la clave pedida al cambiarla o al
+  borrar un período. La lista de usuarios trae `bloqueado`, `bloqueado_en`,
+  `intentos_fallidos` y `max_intentos`.
+- **Tope de usuarios** (`max_usuarios` de la empresa; `null` = sin tope): con
+  esa cantidad de usuarios activos, dar de alta, activar o pasar un usuario
+  activo a esa empresa responde **409**. Los que ya están siguen entrando.
+  `/auth/yo` trae `empresa_max_usuarios`.
 - El token dura 8 horas (configurable con `JWT_EXPIRA`).
 - Cuando cambia la clave de un usuario (la cambia él con `POST /auth/clave` o
   un admin con `PATCH`), todos sus tokens anteriores dejan de valer al momento
@@ -240,9 +253,9 @@ sobre `empresa`): se desactivan.
 
 | Método y ruta | Cuerpo | Devuelve |
 |---|---|---|
-| `GET /empresas` | — | `[{ id, nombre, cuit, activa, creada_en, usuarios, usuarios_activos }]` por nombre |
-| `POST /empresas` | `nombre`; opcionales `id` (entero > 0; si falta, el siguiente libre) y `cuit` (11 dígitos con verificador válido; se aceptan guiones) | empresa creada (201). 409 si el número o el CUIT ya existen |
-| `PATCH /empresas/:id` | cualquiera de `nombre`, `cuit` (vacío lo borra), `activa` (`true`/`false`, sin comillas) | empresa modificada |
+| `GET /empresas` | — | `[{ id, nombre, cuit, activa, creada_en, max_usuarios, max_intentos, usuarios, usuarios_activos, usuarios_bloqueados }]` por nombre |
+| `POST /empresas` | `nombre`; opcionales `id` (entero > 0; si falta, el siguiente libre), `cuit` (11 dígitos con verificador válido; se aceptan guiones), `max_usuarios` (1 a 100.000; sin enviar = sin tope) y `max_intentos` (1 a 50; sin enviar = 5; `null` = no bloquear) | empresa creada (201). 409 si el número o el CUIT ya existen |
+| `PATCH /empresas/:id` | cualquiera de `nombre`, `cuit` (vacío lo borra), `activa` (`true`/`false`, sin comillas), `max_usuarios`, `max_intentos` (`null` o vacío = sin límite) | empresa modificada |
 
 - No se puede desactivar la empresa propia (400).
 - Al activar o desactivar una empresa, los tokens de sus usuarios se vuelven a

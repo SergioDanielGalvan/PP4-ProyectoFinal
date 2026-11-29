@@ -164,6 +164,11 @@ Roles: **general** (toda la plataforma: empresas, períodos, SQL libre),
    `usuarios` y `auditoria`, y **pasa los `admin` actuales a `general`**.
 2. **TiDB:** las mismas sentencias en el SQL Editor (el GRANT con el usuario
    con prefijo, como dice el encabezado del script).
+3. **Límites por empresa:** `db/11_limites.sql`, igual en MariaDB y en TiDB
+   (de a una sentencia). Agrega el tope de usuarios activos y las claves
+   erróneas que bloquean a un usuario (por defecto 5); se cambian en la
+   pestaña Empresas. Un usuario bloqueado lo desbloquea un administrador en
+   Usuarios, o `node scripts/crear-usuario.js --usuario X --desbloquear`.
 
 ## Auditoría (pestaña Actividad)
 

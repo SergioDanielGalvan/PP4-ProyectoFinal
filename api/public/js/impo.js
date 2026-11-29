@@ -2236,6 +2236,27 @@ function avisoUsuarios(texto, tipo = 'success') {
     ${esc(texto)}<button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Cerrar"></button></div>`;
 }
 
+// Bloqueado por claves erróneas (db/11_limites.sql) se muestra antes que activo/inactivo
+function estadoUsuario(u) {
+  const base = u.activo ? '<span class="badge text-bg-success">Activo</span>' : '<span class="badge text-bg-secondary">Inactivo</span>';
+  if (u.bloqueado) {
+    return `<span class="badge text-bg-danger" title="Bloqueado el ${esc(fecha(u.bloqueado_en))}">Bloqueado</span>
+      <div class="small text-secondary">${u.intentos_fallidos} claves erróneas</div>`;
+  }
+  if (u.intentos_fallidos > 0 && u.activo) {
+    return `${base}<div class="small text-secondary">${u.intentos_fallidos} ${u.intentos_fallidos === 1 ? 'clave errónea' : 'claves erróneas'}${u.max_intentos ? ` de ${u.max_intentos}` : ''}</div>`;
+  }
+  return base;
+}
+
+// El administrador de empresa ve cuánto le queda del tope de su empresa
+function topeUsuarios(general) {
+  const tope = usuarioActual && usuarioActual.empresa_max_usuarios;
+  if (general || !tope) return '';
+  const activos = listaUsuarios.filter((u) => u.activo).length;
+  return ` · ${activos} de ${tope} usuarios activos permitidos${activos >= tope ? ' (tope alcanzado: para sumar otro, desactivá uno)' : ''}`;
+}
+
 async function cargarUsuarios() {
   const destino = $('#r-usuarios');
   try {
@@ -2248,10 +2269,11 @@ async function cargarUsuarios() {
         <td>${esc(u.nombre)}</td>
         ${general ? `<td>${esc(u.empresa_nombre || `n.º ${u.empresa}`)}${u.empresa_activa ? '' : ' <span class="badge text-bg-secondary">inactiva</span>'}</td>` : ''}
         <td>${ROLES[u.rol] || esc(u.rol)}</td>
-        <td>${u.activo ? '<span class="badge text-bg-success">Activo</span>' : '<span class="badge text-bg-secondary">Inactivo</span>'}</td>
+        <td>${estadoUsuario(u)}</td>
         <td>${esc(fecha(u.ultimo_ingreso))}</td>
         <td class="text-end text-nowrap">
           ${u.rol === 'general' && !general ? '' : `<button type="button" class="btn btn-sm btn-outline-primary" data-accion="editar" data-id="${u.id}" title="Modificar"><i class="bi bi-pencil"></i> Modificar</button>`}
+          ${u.bloqueado && !yo && !(u.rol === 'general' && !general) ? `<button type="button" class="btn btn-sm btn-outline-danger" data-accion="desbloquear" data-id="${u.id}"><i class="bi bi-unlock"></i> Desbloquear</button>` : ''}
           ${yo || (u.rol === 'general' && !general) ? '' : (u.activo
             ? `<button type="button" class="btn btn-sm btn-outline-secondary" data-accion="desactivar" data-id="${u.id}">Desactivar</button>`
             : `<button type="button" class="btn btn-sm btn-outline-success" data-accion="activar" data-id="${u.id}">Activar</button>`)}
@@ -2261,7 +2283,7 @@ async function cargarUsuarios() {
     destino.innerHTML = tabla([
       { titulo: 'Usuario' }, { titulo: 'Nombre' }, ...(general ? [{ titulo: 'Empresa' }] : []),
       { titulo: 'Rol' }, { titulo: 'Estado' }, { titulo: 'Último ingreso' }, { titulo: '' },
-    ], filas) + `<p class="nota">${listaUsuarios.length} usuarios${general ? '' : ` de ${esc(usuarioActual?.empresa_nombre || 'tu empresa')}`}. Eliminar aparece sólo en los que nunca ingresaron.</p>`;
+    ], filas) + `<p class="nota">${listaUsuarios.length} usuarios${general ? '' : ` de ${esc(usuarioActual?.empresa_nombre || 'tu empresa')}`}${topeUsuarios(general)}. Eliminar aparece sólo en los que nunca ingresaron.</p>`;
   } catch (err) {
     mensaje(destino, err.status === 403 ? 'Sólo los administradores pueden ver los usuarios.' : err.message, true);
   }
@@ -2382,13 +2404,21 @@ $('#r-usuarios').addEventListener('click', async (e) => {
     $('#mc-texto').innerHTML = `¿Eliminar el usuario <strong>${esc(u.usuario)}</strong> (${esc(u.nombre)})? No se puede deshacer.`;
     return modalConfirmar().show();
   }
-  // Activar o desactivar
+  if (b.dataset.accion === 'desbloquear') {
+    try {
+      await enviar('PATCH', `/auth/usuarios/${u.id}`, { desbloquear: true });
+      avisoUsuarios(`${u.usuario} quedó desbloqueado: ya puede entrar con su clave. Si no la recuerda, asignale una nueva con Modificar.`);
+      cargarUsuarios();
+    } catch (err) { avisoUsuarios(err.message, 'danger'); }
+    return;
+  }
+  // Activar o desactivar (activar puede chocar con el tope de usuarios: 409)
   try {
     const activo = b.dataset.accion === 'activar';
     await enviar('PATCH', `/auth/usuarios/${u.id}`, { activo });
     avisoUsuarios(`${u.usuario} quedó ${activo ? 'activo' : 'desactivado'}.`);
     cargarUsuarios();
-  } catch (err) { avisoUsuarios(err.message, 'danger'); }
+  } catch (err) { avisoUsuarios(err.message, err.status === 409 ? 'warning' : 'danger'); }
 });
 
 $('#mc-aceptar').addEventListener('click', async () => {
@@ -2435,7 +2465,8 @@ async function cargarEmpresas() {
       <td class="n codigo">${e.id}</td>
       <td>${esc(e.nombre)}${e.id === propia ? ' <span class="badge text-bg-secondary">la tuya</span>' : ''}</td>
       <td class="codigo">${esc(cuitLegible(e.cuit)) || '—'}</td>
-      <td class="n">${num(e.usuarios_activos)}${e.usuarios !== e.usuarios_activos ? ` <span class="small text-secondary">de ${num(e.usuarios)}</span>` : ''}</td>
+      <td class="n">${num(e.usuarios_activos)}${e.max_usuarios ? ` <span class="small ${e.usuarios_activos >= e.max_usuarios ? 'text-danger fw-semibold' : 'text-secondary'}">/ ${num(e.max_usuarios)}</span>` : ''}${e.usuarios_bloqueados ? ` <span class="badge text-bg-danger">${e.usuarios_bloqueados} bloq.</span>` : ''}</td>
+      <td class="small">${e.max_intentos ? `a los ${e.max_intentos} errores` : 'nunca'}</td>
       <td>${e.activa ? '<span class="badge text-bg-success">Activa</span>' : '<span class="badge text-bg-secondary">Inactiva</span>'}</td>
       <td class="text-end text-nowrap">
         <button type="button" class="btn btn-sm btn-outline-primary" data-accion="editar" data-id="${e.id}"><i class="bi bi-pencil"></i> Modificar</button>
@@ -2444,9 +2475,9 @@ async function cargarEmpresas() {
           : `<button type="button" class="btn btn-sm btn-outline-success" data-accion="activar" data-id="${e.id}">Activar</button>`)}
       </td></tr>`);
     destino.innerHTML = tabla([
-      { titulo: 'N.º', n: true }, { titulo: 'Nombre' }, { titulo: 'CUIT' }, { titulo: 'Usuarios activos', n: true },
-      { titulo: 'Estado' }, { titulo: '' },
-    ], filas) + `<p class="nota">${listaEmpresas.length} empresas. Los administradores generales entran aunque su empresa esté desactivada.</p>`;
+      { titulo: 'N.º', n: true }, { titulo: 'Nombre' }, { titulo: 'CUIT' }, { titulo: 'Usuarios activos / tope', n: true },
+      { titulo: 'Bloqueo' }, { titulo: 'Estado' }, { titulo: '' },
+    ], filas) + `<p class="nota">${listaEmpresas.length} empresas. Bloqueo: cuántas claves erróneas seguidas bloquean a un usuario. Los administradores generales entran aunque su empresa esté desactivada.</p>`;
   } catch (err) {
     mensaje(destino, err.status === 403 ? 'Sólo el administrador general puede ver las empresas.' : err.message, true);
   }
@@ -2464,6 +2495,8 @@ function abrirFormEmpresa(e) {
   $('#me-id-ayuda').hidden = Boolean(e);
   $('#me-nombre').value = e ? e.nombre : '';
   $('#me-cuit').value = e ? cuitLegible(e.cuit) : '';
+  $('#me-max-usuarios').value = e && e.max_usuarios ? e.max_usuarios : '';
+  $('#me-max-intentos').value = e ? (e.max_intentos ?? '') : 5;
   modalEmpresa().show();
 }
 
@@ -2480,8 +2513,16 @@ $('#f-empresa').addEventListener('submit', async (ev) => {
   if (!editando) marcar($('#me-id'), Boolean(id) && !/^[1-9]\d{0,9}$/.test(id));
   marcar($('#me-nombre'), !nombre);
   marcar($('#me-cuit'), Boolean(cuit) && !cuitCorrecto(cuit));
+  const maxUsuarios = $('#me-max-usuarios').value.trim();
+  const maxIntentos = $('#me-max-intentos').value.trim();
+  marcar($('#me-max-usuarios'), Boolean(maxUsuarios) && !/^[1-9]\d{0,5}$/.test(maxUsuarios));
+  marcar($('#me-max-intentos'), Boolean(maxIntentos) && !(/^\d{1,2}$/.test(maxIntentos) && +maxIntentos >= 1 && +maxIntentos <= 50));
   if (!ok) return;
-  const datos = { nombre, cuit: cuit.replace(/\D/g, '') };
+  const datos = {
+    nombre, cuit: cuit.replace(/\D/g, ''),
+    max_usuarios: maxUsuarios ? Number(maxUsuarios) : null,
+    max_intentos: maxIntentos ? Number(maxIntentos) : null,
+  };
   $('#me-guardar').disabled = true;
   try {
     if (editando) {

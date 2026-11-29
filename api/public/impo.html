@@ -693,6 +693,20 @@
             <input id="me-cuit" class="form-control font-monospace" maxlength="13" placeholder="30-12345678-9" autocomplete="off">
             <div class="invalid-feedback">CUIT inválido: 11 dígitos con el dígito verificador correcto.</div>
           </div>
+          <div class="row g-3">
+            <div class="col-sm-6">
+              <label for="me-max-usuarios" class="form-label small fw-semibold">Tope de usuarios activos</label>
+              <input id="me-max-usuarios" class="form-control" inputmode="numeric" maxlength="6" placeholder="Sin tope" autocomplete="off">
+              <div class="form-text">Vacío: sin tope.</div>
+              <div class="invalid-feedback">Un número entero mayor que cero.</div>
+            </div>
+            <div class="col-sm-6">
+              <label for="me-max-intentos" class="form-label small fw-semibold">Claves erróneas que bloquean</label>
+              <input id="me-max-intentos" class="form-control" inputmode="numeric" maxlength="2" placeholder="No bloquear" autocomplete="off">
+              <div class="form-text">Seguidas. Vacío: no se bloquea.</div>
+              <div class="invalid-feedback">De 1 a 50.</div>
+            </div>
+          </div>
           <div class="alert alert-danger py-2 small mt-3 mb-0" id="me-error" hidden></div>
         </div>
         <div class="modal-footer">

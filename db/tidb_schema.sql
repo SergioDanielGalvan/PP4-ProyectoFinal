@@ -162,6 +162,8 @@ CREATE TABLE IF NOT EXISTS empresa (
   Nombre     VARCHAR(80) NOT NULL,
   Cuit       CHAR(11) CHARACTER SET ascii NULL UNIQUE,
   Activa     TINYINT(1) NOT NULL DEFAULT 1,
+  MaxUsuarios INT UNSIGNED NULL,                -- usuarios activos permitidos; NULL = sin tope (db/11_limites.sql)
+  MaxIntentos TINYINT UNSIGNED NULL DEFAULT 5,  -- claves erróneas seguidas que bloquean; NULL = nunca
   CreadaEn   DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 INSERT IGNORE INTO empresa (IdEmpresa, Nombre) VALUES (1, 'Empresa principal');
@@ -175,6 +177,9 @@ CREATE TABLE IF NOT EXISTS usuarios (
   ClaveHash     VARCHAR(100) CHARACTER SET ascii NOT NULL,
   Rol           VARCHAR(10) CHARACTER SET ascii NOT NULL DEFAULT 'consulta',
   Activo        TINYINT(1) NOT NULL DEFAULT 1,
+  IntentosFallidos TINYINT UNSIGNED NOT NULL DEFAULT 0,
+  Bloqueado     TINYINT(1) NOT NULL DEFAULT 0,
+  BloqueadoEn   DATETIME NULL,
   CreadoEn      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   UltimoIngreso DATETIME NULL,
   KEY ix_usuarios_empresa (IdEmpresa)

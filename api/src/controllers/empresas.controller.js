@@ -32,18 +32,39 @@ function idValido(v) {
   return n;
 }
 
+// Tope de usuarios activos y de claves erróneas: vacío o null = sin límite
+const LIMITES = {
+  max_usuarios: { max: 100000, texto: 'El tope de usuarios es un número entero de 1 a 100000 (vacío = sin tope).' },
+  max_intentos: { max: 50, texto: 'Los intentos antes del bloqueo van de 1 a 50 (vacío = no se bloquea).' },
+};
+function limite(v, campo) {
+  if (v === undefined) return undefined;
+  if (v === null || String(v).trim() === '') return null;
+  const n = Number(v);
+  if (!Number.isInteger(n) || n < 1 || n > LIMITES[campo].max) throw new HttpError(400, LIMITES[campo].texto);
+  return n;
+}
+const textoLimite = (v) => (v === null || v === undefined ? 'sin límite' : String(v));
+
 const listar = handler(async (req, res) => {
   res.json(await empresas.listar());
 });
 
-// POST /api/empresas  { nombre, cuit?, id? }   id = el idEmpresa de MARIA (opcional)
+// POST /api/empresas  { nombre, cuit?, id?, max_usuarios?, max_intentos? }
+// id = el idEmpresa de MARIA (opcional). max_intentos por defecto 5.
 const crear = handler(async (req, res) => {
   const datos = {
     id: req.body?.id !== undefined && req.body.id !== '' ? idValido(req.body.id) : null,
     nombre: nombreValido(req.body?.nombre),
     cuit: cuitValido(req.body?.cuit),
+    maxUsuarios: limite(req.body?.max_usuarios, 'max_usuarios') ?? null,
+    maxIntentos: limite(req.body?.max_intentos, 'max_intentos'),
   };
-  res.locals.auditoria = { detalle: `empresa ${datos.id ?? '(nueva)'}: ${datos.nombre}` };
+  if (datos.maxIntentos === undefined) datos.maxIntentos = 5;
+  res.locals.auditoria = {
+    detalle: `empresa ${datos.id ?? '(nueva)'}: ${datos.nombre}, tope de usuarios ${textoLimite(datos.maxUsuarios)}, `
+      + `intentos antes del bloqueo ${textoLimite(datos.maxIntentos)}`,
+  };
   try {
     res.status(201).json(await empresas.crear(datos));
   } catch (err) {
@@ -54,7 +75,9 @@ const crear = handler(async (req, res) => {
   }
 });
 
-// PATCH /api/empresas/:id  { nombre?, cuit?, activa? }
+// PATCH /api/empresas/:id  { nombre?, cuit?, activa?, max_usuarios?, max_intentos? }
+// Bajar el tope por debajo de los usuarios activos que ya tiene no desactiva a
+// nadie: sólo impide dar de alta o activar más hasta que vuelvan a entrar.
 const modificar = handler(async (req, res) => {
   const id = idValido(req.params.id);
   const actual = await empresas.buscar(id);
@@ -62,6 +85,8 @@ const modificar = handler(async (req, res) => {
   const cambios = {};
   if (req.body?.nombre !== undefined) cambios.nombre = nombreValido(req.body.nombre);
   if (req.body?.cuit !== undefined) cambios.cuit = cuitValido(req.body.cuit);
+  cambios.maxUsuarios = limite(req.body?.max_usuarios, 'max_usuarios');
+  cambios.maxIntentos = limite(req.body?.max_intentos, 'max_intentos');
   if (req.body?.activa !== undefined) {
     if (typeof req.body.activa !== 'boolean') throw new HttpError(400, 'activa va true o false (sin comillas).');
     if (!req.body.activa && id === req.usuario.empresa) throw new HttpError(400, 'No podés desactivar tu propia empresa.');
@@ -71,10 +96,18 @@ const modificar = handler(async (req, res) => {
   if (cambios.nombre !== undefined && cambios.nombre !== actual.nombre) partes.push(`nombre "${actual.nombre}" → "${cambios.nombre}"`);
   if (cambios.cuit !== undefined && cambios.cuit !== actual.cuit) partes.push(`CUIT ${actual.cuit || '—'} → ${cambios.cuit || '—'}`);
   if (cambios.activa !== undefined && cambios.activa !== actual.activa) partes.push(cambios.activa ? 'activada' : 'desactivada');
+  if (cambios.maxUsuarios !== undefined && cambios.maxUsuarios !== actual.max_usuarios) {
+    partes.push(`tope de usuarios ${textoLimite(actual.max_usuarios)} → ${textoLimite(cambios.maxUsuarios)}`);
+  }
+  if (cambios.maxIntentos !== undefined && cambios.maxIntentos !== actual.max_intentos) {
+    partes.push(`intentos antes del bloqueo ${textoLimite(actual.max_intentos)} → ${textoLimite(cambios.maxIntentos)}`);
+  }
   res.locals.auditoria = { detalle: `empresa ${id}: ${partes.join(', ') || 'sin cambios'}` };
   try {
     const r = await empresas.actualizar(id, cambios);
-    if (cambios.activa !== undefined) olvidarTodos();   // sus usuarios entran o dejan de entrar ya
+    // Los datos de la empresa viajan con cada usuario en la caché del token (activa,
+    // nombre, tope): se vacía para que los cambios valgan ya, no dentro de un minuto
+    olvidarTodos();
     res.json(r);
   } catch (err) {
     if (err.code === 'ER_DUP_ENTRY') throw new HttpError(409, `Ya hay una empresa con el CUIT ${cambios.cuit}.`);
@@ -82,4 +115,4 @@ const modificar = handler(async (req, res) => {
   }
 });
 
-module.exports = { listar, crear, modificar, cuitValido };
+module.exports = { listar, crear, modificar, cuitValido, limite };

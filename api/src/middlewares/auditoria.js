@@ -22,7 +22,7 @@ let ultimaPurga = 0;
 function accionDe(metodo, ruta, estado) {
   if (ruta === '/auth/login') {
     if (estado === 200) return 'login';
-    return estado === 429 ? 'login_bloqueado' : 'login_fallido';
+    return estado === 429 || estado === 423 ? 'login_bloqueado' : 'login_fallido';
   }
   if (ruta === '/auth/clave') return 'cambio_clave';
   if (/^\/auth\/usuarios(\/|$)/.test(ruta) && metodo !== 'GET') {

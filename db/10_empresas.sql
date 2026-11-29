@@ -41,7 +41,11 @@ ALTER TABLE comex.usuarios
 ALTER TABLE comex.usuarios
   ADD INDEX IF NOT EXISTS ix_usuarios_empresa (IdEmpresa);
 
-UPDATE comex.usuarios SET Rol = 'general' WHERE Rol = 'admin';
+-- Sólo la primera vez (mientras no haya ningún general): si el script se vuelve
+-- a correr más adelante, no convierte en general a los administradores de empresa.
+UPDATE comex.usuarios SET Rol = 'general'
+ WHERE Rol = 'admin'
+   AND (SELECT n FROM (SELECT COUNT(*) AS n FROM comex.usuarios WHERE Rol = 'general') AS g) = 0;
 
 ALTER TABLE comex.auditoria
   ADD COLUMN IF NOT EXISTS IdEmpresa INT UNSIGNED NULL AFTER Usuario;

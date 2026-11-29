@@ -30,6 +30,11 @@ function rolValido(v) {
 }
 
 const hashear = (clave) => bcrypt.hash(clave, 10);
+
+// Bloqueo por claves erróneas seguidas (db/11_limites.sql). El máximo lo fija cada
+// empresa (MaxIntentos, por defecto 5; null = nunca). Es permanente: lo levanta un
+// administrador. Distinto del freno de abajo, que es temporal y por IP.
+const MENSAJE_BLOQUEADO = 'Usuario bloqueado por exceso de claves erróneas. Pedile a un administrador que lo desbloquee.';
 // Hash de relleno: se compara contra él cuando el usuario no existe
 const HASH_RELLENO = bcrypt.hashSync('relleno-no-es-una-clave', 10);
 
@@ -82,8 +87,22 @@ const login = handler(async (req, res) => {
   // Se compara aunque el usuario no exista, para no revelar cuáles existen por el tiempo de respuesta
   const ok = await bcrypt.compare(clave, u ? u.clave_hash : HASH_RELLENO);
   if (u) res.locals.auditoria = { usuario, idEmpresa: u.empresa };
+  // Bloqueado: no entra ni con la clave correcta, y los intentos ya no suman
+  if (u && u.activo && u.bloqueado) {
+    res.locals.auditoria.detalle = 'intento de un usuario bloqueado';
+    throw new HttpError(423, MENSAJE_BLOQUEADO);
+  }
   if (!u || !ok || !u.activo) {
     registrarFallo(claveIntentos);
+    if (u && u.activo) {
+      const r = await usuarios.registrarFalloClave(u.id, u.max_intentos);
+      if (r.bloqueado) {
+        olvidarUsuario(u.id);
+        res.locals.auditoria.detalle = `bloqueado tras ${r.intentos} claves erróneas seguidas`;
+        throw new HttpError(423, `Clave incorrecta. ${MENSAJE_BLOQUEADO}`);
+      }
+      res.locals.auditoria.detalle = `clave errónea ${r.intentos}${u.max_intentos ? ` de ${u.max_intentos}` : ''}`;
+    }
     throw new HttpError(401, 'Usuario o clave incorrectos.');
   }
   if (u.rol !== 'general' && !u.empresa_activa) {
@@ -97,13 +116,16 @@ const login = handler(async (req, res) => {
     token,
     tipo: 'Bearer',
     expira: process.env.JWT_EXPIRA || '8h',
-    usuario: { id: u.id, usuario: u.usuario, nombre: u.nombre, rol: u.rol, empresa: u.empresa, empresa_nombre: u.empresa_nombre },
+    usuario: {
+      id: u.id, usuario: u.usuario, nombre: u.nombre, rol: u.rol,
+      empresa: u.empresa, empresa_nombre: u.empresa_nombre, empresa_max_usuarios: u.empresa_max_usuarios,
+    },
   });
 });
 
 const yo = handler(async (req, res) => {
-  const { id, usuario, nombre, rol, ultimo_ingreso, empresa, empresa_nombre } = req.usuario;
-  res.json({ id, usuario, nombre, rol, ultimo_ingreso, empresa, empresa_nombre });
+  const { id, usuario, nombre, rol, ultimo_ingreso, empresa, empresa_nombre, empresa_max_usuarios } = req.usuario;
+  res.json({ id, usuario, nombre, rol, ultimo_ingreso, empresa, empresa_nombre, empresa_max_usuarios });
 });
 
 // El usuario cambia su propia clave. Las demás sesiones abiertas (otra PC, otro
@@ -144,6 +166,15 @@ async function controlarEmpresa(id) {
   return e;
 }
 
+// Tope de usuarios activos de la empresa (db/11_limites.sql): impide sumar uno más
+async function controlarTope(idEmpresa) {
+  const e = await empresas.buscar(idEmpresa);
+  if (e && e.max_usuarios !== null && e.usuarios_activos >= e.max_usuarios) {
+    throw new HttpError(409, `${e.nombre} ya tiene ${e.usuarios_activos} usuarios activos y su tope es ${e.max_usuarios}. `
+      + 'Para sumar otro, desactivá uno o pedile al administrador general que amplíe el tope.');
+  }
+}
+
 // El usuario a modificar o eliminar tiene que estar al alcance de quien lo pide
 async function usuarioAlcanzable(req) {
   const id = Number.parseInt(req.params.id, 10);
@@ -173,6 +204,7 @@ const crearUsuario = handler(async (req, res) => {
   if (!datos.nombre) throw new HttpError(400, 'Falta el nombre.');
   if (datos.rol === 'general' && !general) throw new HttpError(403, 'Sólo un administrador general puede crear otro administrador general.');
   if (general) await controlarEmpresa(datos.empresa);
+  await controlarTope(datos.empresa);
   res.locals.auditoria = { detalle: `${datos.usuario} (${datos.nombre}), rol ${datos.rol}, empresa ${datos.empresa}` };
   try {
     res.status(201).json(await usuarios.crear(datos));
@@ -190,6 +222,7 @@ function describirCambios(actual, cambios) {
   if (cambios.empresa !== undefined && cambios.empresa !== actual.empresa) partes.push(`empresa ${actual.empresa} → ${cambios.empresa}`);
   if (cambios.activo !== undefined && cambios.activo !== actual.activo) partes.push(cambios.activo ? 'activado' : 'desactivado');
   if (cambios.claveHash !== undefined) partes.push('clave cambiada');
+  if (cambios.desbloquear && actual.bloqueado) partes.push('desbloqueado');
   return `${actual.usuario}: ${partes.join(', ') || 'sin cambios'}`;
 }
 
@@ -211,6 +244,10 @@ const modificarUsuario = handler(async (req, res) => {
     cambios.activo = req.body.activo;
   }
   if (req.body?.clave !== undefined) cambios.claveHash = await hashear(claveValida(req.body.clave));
+  if (req.body?.desbloquear !== undefined) {
+    if (typeof req.body.desbloquear !== 'boolean') throw new HttpError(400, 'desbloquear va true o false (sin comillas).');
+    cambios.desbloquear = req.body.desbloquear;
+  }
   res.locals.auditoria = { detalle: describirCambios(actual, cambios) };
   if (cambios.rol === 'general' && !general) throw new HttpError(403, 'Sólo un administrador general puede dar el rol general.');
 
@@ -226,8 +263,14 @@ const modificarUsuario = handler(async (req, res) => {
     throw new HttpError(400, 'Es el único administrador general activo: creá otro antes de quitarle el rol o desactivarlo.');
   }
   if (cambios.nombre === '') throw new HttpError(400, 'El nombre no puede quedar vacío.');
+  // Tope: cuenta si pasa a activo, o si un activo cambia de empresa
+  const destino = cambios.empresa ?? actual.empresa;
+  const activoDespues = cambios.activo ?? actual.activo;
+  if (activoDespues && (!actual.activo || destino !== actual.empresa)) await controlarTope(destino);
 
-  const resultado = await usuarios.actualizar(actual.id, cambios);
+  const { desbloquear, ...datos } = cambios;
+  if (desbloquear) await usuarios.desbloquear(actual.id);
+  const resultado = await usuarios.actualizar(actual.id, datos);
   olvidarUsuario(actual.id);
   res.json(resultado);
 });
@@ -249,4 +292,4 @@ const eliminarUsuario = handler(async (req, res) => {
   res.json({ ok: true, eliminado: actual.usuario });
 });
 
-module.exports = { login, yo, cambiarClave, verificarClavePropia, listarUsuarios, crearUsuario, modificarUsuario, eliminarUsuario, hashear, claveValida, nombreUsuario, rolValido, empresaValida, esGeneral };
+module.exports = { MENSAJE_BLOQUEADO, login, yo, cambiarClave, verificarClavePropia, listarUsuarios, crearUsuario, modificarUsuario, eliminarUsuario, hashear, claveValida, nombreUsuario, rolValido, empresaValida, esGeneral };

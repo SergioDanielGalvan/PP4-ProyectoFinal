@@ -68,6 +68,7 @@ async function leerToken(req) {
   }
   const usuario = await usuarioVigente(datos.sub);
   if (!usuario || !usuario.activo) throw new HttpError(401, 'El usuario no existe o está desactivado.');
+  if (usuario.bloqueado) throw new HttpError(401, 'Tu usuario está bloqueado por exceso de claves erróneas: pedile a un administrador que lo desbloquee.');
   if (usuario.rol !== 'general' && !usuario.empresa_activa) throw new HttpError(401, 'Tu empresa está desactivada: consultá con el administrador.');
   if (datos.cv !== usuario.huella) throw new HttpError(401, 'La clave cambió: volvé a iniciar sesión.');
   const { huella, ...sinHuella } = usuario;
