@@ -574,3 +574,46 @@ usuario después de una cantidad de claves erróneas que fije cada empresa.
   (`WHERE Bloqueado = 0 AND IntentosFallidos >= ?`): el orden en que se evalúan
   las asignaciones de un mismo UPDATE no es igual en MariaDB y en TiDB.
 
+## 24. Sesiones y conexiones simultáneas
+
+**Pedido.** Que el login funcione como el de MARIA (sesión de PHP con cookie): si
+un usuario tiene otra sesión abierta, se cierra; y que una empresa pueda tener
+m usuarios dados de alta pero sólo n conectados a la vez (n <= m): la conexión
+n+1 no entra.
+
+**Por qué hizo falta una tabla.** El token (JWT) no tiene estado: el servidor no
+sabía cuántas sesiones había abiertas. Ahora cada ingreso abre una fila en
+`sesiones` (`db/12_sesiones.sql`) y el token lleva su número (`sid`); la API la
+controla en cada pedido, sin caché, para que cerrarla valga al instante.
+
+- **Una sesión por usuario.** Entrar desde otro equipo cierra la anterior
+  (`otro_ingreso`), y esa página vuelve al login diciendo por qué. Volver a
+  entrar el mismo usuario no ocupa otro lugar.
+- **Máximo de conexiones por empresa** (`empresa.MaxConexiones`): al entrar se
+  cuentan las sesiones vigentes de la empresa dentro de una transacción que
+  bloquea la fila de la empresa (`SELECT ... FOR UPDATE`); sin eso, dos ingresos
+  al mismo tiempo podían ocupar el mismo último lugar.
+- **Vencimiento por inactividad** (`SESION_MINUTOS`, 180 por defecto: 3
+  horas): imprescindible, porque quien cierra el
+  navegador sin Salir dejaría su lugar ocupado para siempre. La última actividad
+  se graba como mucho una vez por minuto. Las vencidas no necesitan un proceso
+  que las cierre: dejan de contar solas.
+- **Salir** avisa a la API, que cierra la sesión y libera el lugar.
+- **Los administradores** ven las conexiones activas (el de empresa, las de la
+  suya) y pueden cerrar cualquiera, para destrabar un lugar sin esperar.
+- **El administrador general no cuenta ni tiene límite**, para que siempre
+  pueda entrar a destrabar una empresa.
+- **Se cierran también** al desactivar al usuario, al cambiarle la clave un
+  administrador, al bloquearlo, al borrarlo y al desactivar su empresa: el token
+  ya dejaba de valer, pero el lugar quedaba ocupado hasta vencer.
+- **Token y no cookie.** Lo que importa es que la sesión viva en la base; el
+  token sigue viajando en el encabezado. Pasarlo a una cookie `httpOnly` es una
+  mejora de seguridad aparte (pide protección contra CSRF).
+
+**Sólo de esta aplicación, por ahora.** La tabla y las reglas son de
+Estadísticas; no se comparten con otros sistemas. Si más adelante otra
+aplicación usa el mismo login, la sesión ya es del **usuario** y no de la
+aplicación (`Aplicacion` sólo registra dónde se abrió): bastaría con que su
+login haga lo de `sesiones.abrir()` y cada página lo de `sesiones.controlar()`
+sobre la misma tabla.
+

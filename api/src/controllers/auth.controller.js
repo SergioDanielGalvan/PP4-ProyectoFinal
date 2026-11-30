@@ -3,6 +3,7 @@ const usuarios = require('../models/usuarios.model');
 const empresas = require('../models/empresas.model');
 const { HttpError } = require('../middlewares/errors');
 const { firmarToken, olvidarUsuario, ROLES } = require('../middlewares/auth');
+const sesiones = require('../models/sesiones.model');
 
 const handler = (fn) => (req, res, next) => fn(req, res, next).catch(next);
 
@@ -98,6 +99,7 @@ const login = handler(async (req, res) => {
       const r = await usuarios.registrarFalloClave(u.id, u.max_intentos);
       if (r.bloqueado) {
         olvidarUsuario(u.id);
+        await sesiones.cerrarDeUsuario(u.id, 'bloqueo');
         res.locals.auditoria.detalle = `bloqueado tras ${r.intentos} claves erróneas seguidas`;
         throw new HttpError(423, `Clave incorrecta. ${MENSAJE_BLOQUEADO}`);
       }
@@ -110,8 +112,21 @@ const login = handler(async (req, res) => {
   }
   fallos.delete(claveIntentos);
   res.locals.auditoria = { usuario: u.usuario, idUsuario: u.id, idEmpresa: u.empresa };
+  // Una sesión por usuario: abrir ésta cierra la que tuviera en otro equipo.
+  // Con las conexiones de su empresa ocupadas, no entra (el general no cuenta).
+  let sesion;
+  try {
+    sesion = await sesiones.abrir({ usuario: u, ip: req.ip, navegador: req.get('user-agent') });
+  } catch (err) {
+    if (!err.sinLugar) throw err;
+    const { usadas, max } = err.sinLugar;
+    res.locals.auditoria.detalle = `sin conexiones libres: ${usadas} de ${max} en uso`;
+    throw new HttpError(409, `${u.empresa_nombre || 'Tu empresa'} tiene en uso ${max === 1 ? 'su única conexión' : `sus ${max} conexiones simultáneas`}. `
+      + 'Esperá a que alguien salga, o pedile a un administrador que cierre una conexión.');
+  }
+  olvidarUsuario(u.id);
   await usuarios.registrarIngreso(u.id);
-  const token = firmarToken(u, usuarios.huellaClave(u.clave_hash));
+  const token = firmarToken(u, usuarios.huellaClave(u.clave_hash), sesion.id);
   res.json({
     token,
     tipo: 'Bearer',
@@ -119,13 +134,47 @@ const login = handler(async (req, res) => {
     usuario: {
       id: u.id, usuario: u.usuario, nombre: u.nombre, rol: u.rol,
       empresa: u.empresa, empresa_nombre: u.empresa_nombre, empresa_max_usuarios: u.empresa_max_usuarios,
+      empresa_max_conexiones: u.empresa_max_conexiones,
     },
   });
 });
 
 const yo = handler(async (req, res) => {
-  const { id, usuario, nombre, rol, ultimo_ingreso, empresa, empresa_nombre, empresa_max_usuarios } = req.usuario;
-  res.json({ id, usuario, nombre, rol, ultimo_ingreso, empresa, empresa_nombre, empresa_max_usuarios });
+  const {
+    id, usuario, nombre, rol, ultimo_ingreso, empresa, empresa_nombre, empresa_max_usuarios, empresa_max_conexiones,
+  } = req.usuario;
+  res.json({ id, usuario, nombre, rol, ultimo_ingreso, empresa, empresa_nombre, empresa_max_usuarios, empresa_max_conexiones });
+});
+
+// POST /api/auth/salir: cierra la sesión y libera su lugar en las conexiones
+const salir = handler(async (req, res) => {
+  await sesiones.cerrar(req.usuario.sid, 'salida');
+  res.json({ ok: true });
+});
+
+// ----- conexiones (sesiones vigentes) -----
+// general: todas, o las de ?empresa=N; admin: las de su empresa, sin las de los generales.
+const listarSesiones = handler(async (req, res) => {
+  const general = esGeneral(req.usuario);
+  const empresa = general ? (req.query.empresa ? empresaValida(req.query.empresa) : null) : req.usuario.empresa;
+  let lista = await sesiones.listarVigentes({ empresa });
+  if (!general) lista = lista.filter((s) => s.rol !== 'general');
+  res.json({ minutos: sesiones.minutos(), sesiones: lista.map((s) => ({ ...s, propia: s.id === req.usuario.sid })) });
+});
+
+// DELETE /api/auth/sesiones/:id: un administrador cierra una conexión (la persona vuelve al login)
+const cerrarSesion = handler(async (req, res) => {
+  const s = await sesiones.buscar(req.params.id);
+  const general = esGeneral(req.usuario);
+  const duenio = s ? await usuarios.buscarPorId(s.id_usuario) : null;
+  if (!s || !duenio || (!general && (s.empresa !== req.usuario.empresa || duenio.rol === 'general'))) {
+    throw new HttpError(404, 'No existe esa conexión.');
+  }
+  res.locals.auditoria = { detalle: `conexión de ${duenio.usuario}` };
+  if (s.id === req.usuario.sid) throw new HttpError(400, 'Es tu propia conexión: para cerrarla usá Salir.');
+  if (s.cerrada) return res.json({ ok: true, cerrada: false });
+  await sesiones.cerrar(s.id, 'admin');
+  res.json({ ok: true, cerrada: true, usuario: duenio.usuario });
 });
 
 // El usuario cambia su propia clave. Las demás sesiones abiertas (otra PC, otro
@@ -146,7 +195,8 @@ const cambiarClave = handler(async (req, res) => {
   const hash = await hashear(nueva);
   await usuarios.actualizar(u.id, { claveHash: hash });
   olvidarUsuario(u.id);
-  res.json({ ok: true, token: firmarToken(u, usuarios.huellaClave(hash)) });
+  // Sigue en la misma sesión, con un token que lleva la huella de la clave nueva
+  res.json({ ok: true, token: firmarToken(u, usuarios.huellaClave(hash), req.usuario.sid) });
 });
 
 // ----- administración de usuarios -----
@@ -272,6 +322,10 @@ const modificarUsuario = handler(async (req, res) => {
   if (desbloquear) await usuarios.desbloquear(actual.id);
   const resultado = await usuarios.actualizar(actual.id, datos);
   olvidarUsuario(actual.id);
+  // Desactivado o con clave nueva puesta por un administrador: su conexión se
+  // cierra ya y libera el lugar (el token igual dejaría de valer)
+  if (datos.activo === false && actual.activo) await sesiones.cerrarDeUsuario(actual.id, 'desactivado');
+  else if (datos.claveHash !== undefined) await sesiones.cerrarDeUsuario(actual.id, 'clave');
   res.json(resultado);
 });
 
@@ -288,8 +342,9 @@ const eliminarUsuario = handler(async (req, res) => {
     throw new HttpError(409, `${actual.usuario} ya ingresó al sistema: para conservar el historial no se elimina, se desactiva.`);
   }
   await usuarios.eliminar(actual.id);
+  await sesiones.cerrarDeUsuario(actual.id, 'baja');
   olvidarUsuario(actual.id);
   res.json({ ok: true, eliminado: actual.usuario });
 });
 
-module.exports = { MENSAJE_BLOQUEADO, login, yo, cambiarClave, verificarClavePropia, listarUsuarios, crearUsuario, modificarUsuario, eliminarUsuario, hashear, claveValida, nombreUsuario, rolValido, empresaValida, esGeneral };
+module.exports = { MENSAJE_BLOQUEADO, login, yo, salir, listarSesiones, cerrarSesion, cambiarClave, verificarClavePropia, listarUsuarios, crearUsuario, modificarUsuario, eliminarUsuario, hashear, claveValida, nombreUsuario, rolValido, empresaValida, esGeneral };

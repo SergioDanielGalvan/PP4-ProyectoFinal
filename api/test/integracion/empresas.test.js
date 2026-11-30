@@ -98,6 +98,10 @@ describe('Empresas: cada una ve y administra sólo lo suyo', { skip: sinBase }, 
     assert.match(r.body.error, /empresa está desactivada/);
     await request(app).patch(`/api/empresas/${empresaB}`).set(con(general)).send({ activa: true }).expect(200);
     await login(CONSULTA_B).expect(200);
+    // al desactivarla se cerraron sus sesiones: hay que volver a entrar
+    r = await request(app).get('/api/auth/yo').set(con(adminB)).expect(401);
+    assert.match(r.body.error, /empresa está desactivada/);
+    adminB = (await login(ADMIN_B).expect(200)).body.token;
     await request(app).get('/api/auth/yo').set(con(adminB)).expect(200);
   });
 });

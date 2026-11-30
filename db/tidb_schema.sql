@@ -162,7 +162,8 @@ CREATE TABLE IF NOT EXISTS empresa (
   Nombre     VARCHAR(80) NOT NULL,
   Cuit       CHAR(11) CHARACTER SET ascii NULL UNIQUE,
   Activa     TINYINT(1) NOT NULL DEFAULT 1,
-  MaxUsuarios INT UNSIGNED NULL,                -- usuarios activos permitidos; NULL = sin tope (db/11_limites.sql)
+  MaxUsuarios INT UNSIGNED NULL,
+  MaxConexiones INT UNSIGNED NULL,              -- sesiones simultáneas; NULL = sin límite (db/12_sesiones.sql)                -- usuarios activos permitidos; NULL = sin tope (db/11_limites.sql)
   MaxIntentos TINYINT UNSIGNED NULL DEFAULT 5,  -- claves erróneas seguidas que bloquean; NULL = nunca
   CreadaEn   DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
@@ -204,4 +205,21 @@ CREATE TABLE IF NOT EXISTS auditoria (
   KEY ix_auditoria_usuario (Usuario, Fecha),
   KEY ix_auditoria_accion (Accion, Fecha),
   KEY ix_auditoria_empresa (IdEmpresa, Fecha)
+);
+
+-- Sesiones (db/12_sesiones.sql): una por usuario; cuentan para MaxConexiones
+CREATE TABLE IF NOT EXISTS sesiones (
+  IdSesion        CHAR(32) CHARACTER SET ascii NOT NULL PRIMARY KEY,
+  IdUsuario       INT UNSIGNED NOT NULL,
+  IdEmpresa       INT UNSIGNED NOT NULL,
+  Cuenta          TINYINT(1) NOT NULL DEFAULT 1,
+  Aplicacion      VARCHAR(20) CHARACTER SET ascii NOT NULL DEFAULT 'impo',
+  CreadaEn        DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UltimaActividad DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  Ip              VARCHAR(45) NULL,
+  Navegador       VARCHAR(200) NULL,
+  CerradaEn       DATETIME NULL,
+  Motivo          VARCHAR(20) CHARACTER SET ascii NULL,
+  KEY ix_sesiones_usuario (IdUsuario, CerradaEn),
+  KEY ix_sesiones_empresa (IdEmpresa, CerradaEn, UltimaActividad)
 );

@@ -47,8 +47,11 @@ describe('Cambio de la clave propia', { skip: sinBase }, () => {
     tokenNuevo = r.body.token;
     assert.ok(tokenNuevo);
     assert.ok(bcrypt.compareSync(nueva, await hashEnBase()), 'la base tiene el hash de la clave nueva');
+    // el token nuevo sigue en la misma sesión: vale enseguida, sin volver a entrar
+    await request(app).get('/api/auth/yo').set({ Authorization: `Bearer ${tokenNuevo}` }).expect(200);
     await login(lector.usuario, lector.clave).expect(401);
-    await login(lector.usuario, nueva).expect(200);
+    // entrar de nuevo abre otra sesión (y cierra ésa): se sigue con el token del ingreso
+    tokenNuevo = (await login(lector.usuario, nueva).expect(200)).body.token;
   });
 
   test('las sesiones abiertas con la clave anterior dejan de valer; la nueva sigue', async () => {

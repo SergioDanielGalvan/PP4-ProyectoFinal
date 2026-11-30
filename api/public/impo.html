@@ -497,6 +497,14 @@
         </div>
         <div id="u-mensaje"></div>
         <div id="r-usuarios"></div>
+        <div class="d-flex flex-wrap justify-content-between align-items-end gap-2 mt-4 mb-2">
+          <div>
+            <h3 class="h5 mb-1">Conexiones activas</h3>
+            <p class="text-secondary small mb-0" id="c-ayuda">Quién está usando el sistema ahora. Cada usuario tiene una sola conexión: si entra desde otro equipo, la anterior se cierra.</p>
+          </div>
+          <button type="button" class="btn btn-sm btn-outline-secondary" id="c-actualizar"><i class="bi bi-arrow-clockwise"></i> Actualizar</button>
+        </div>
+        <div id="r-conexiones"></div>
       </section>
       <!-- Panel Actividad (auditoría, sólo administradores) -->
       <section id="p-actividad" class="panel" hidden>
@@ -705,6 +713,12 @@
               <input id="me-max-intentos" class="form-control" inputmode="numeric" maxlength="2" placeholder="No bloquear" autocomplete="off">
               <div class="form-text">Seguidas. Vacío: no se bloquea.</div>
               <div class="invalid-feedback">De 1 a 50.</div>
+            </div>
+            <div class="col-sm-6">
+              <label for="me-max-conexiones" class="form-label small fw-semibold">Conexiones simultáneas</label>
+              <input id="me-max-conexiones" class="form-control" inputmode="numeric" maxlength="6" placeholder="Sin límite" autocomplete="off">
+              <div class="form-text">Usuarios conectados a la vez; no más que el tope de usuarios. Vacío: sin límite.</div>
+              <div class="invalid-feedback" id="me-max-conexiones-error">Un número entero mayor que cero.</div>
             </div>
           </div>
           <div class="alert alert-danger py-2 small mt-3 mb-0" id="me-error" hidden></div>

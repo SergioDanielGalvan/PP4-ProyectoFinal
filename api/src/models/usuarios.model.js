@@ -8,7 +8,7 @@ const COLUMNAS = `u.IdUsuario AS id, u.Usuario AS usuario, u.Nombre AS nombre, u
   u.Activo = 1 AS activo, u.CreadoEn AS creado_en, u.UltimoIngreso AS ultimo_ingreso,
   u.IdEmpresa AS empresa, e.Nombre AS empresa_nombre, COALESCE(e.Activa, 0) = 1 AS empresa_activa,
   u.IntentosFallidos AS intentos_fallidos, u.Bloqueado = 1 AS bloqueado, u.BloqueadoEn AS bloqueado_en,
-  e.MaxIntentos AS max_intentos, e.MaxUsuarios AS empresa_max_usuarios`;
+  e.MaxIntentos AS max_intentos, e.MaxUsuarios AS empresa_max_usuarios, e.MaxConexiones AS empresa_max_conexiones`;
 const DESDE = 'FROM usuarios u LEFT JOIN empresa e ON e.IdEmpresa = u.IdEmpresa';
 
 const normalizar = (r) => ({
@@ -16,6 +16,7 @@ const normalizar = (r) => ({
   intentos_fallidos: Number(r.intentos_fallidos || 0),
   max_intentos: r.max_intentos === null || r.max_intentos === undefined ? null : Number(r.max_intentos),
   empresa_max_usuarios: r.empresa_max_usuarios === null || r.empresa_max_usuarios === undefined ? null : Number(r.empresa_max_usuarios),
+  empresa_max_conexiones: r.empresa_max_conexiones === null || r.empresa_max_conexiones === undefined ? null : Number(r.empresa_max_conexiones),
 });
 
 async function buscarParaLogin(usuario) {

@@ -11,6 +11,7 @@
 // empresa (sus usuarios y su actividad); consulta usa las consultas.
 const jwt = require('jsonwebtoken');
 const usuarios = require('../models/usuarios.model');
+const sesiones = require('../models/sesiones.model');
 const { HttpError } = require('./errors');
 
 const EMISOR = 'comex-api';
@@ -26,9 +27,10 @@ function secreto() {
 
 // `huella` identifica la clave vigente (ver usuarios.buscarVigente): el token
 // deja de valer si la clave cambia, la cambie el usuario o un administrador.
-function firmarToken(usuario, huella) {
+// `sid` es la sesión (db/12_sesiones.sql): el token vale mientras siga abierta.
+function firmarToken(usuario, huella, sid) {
   return jwt.sign(
-    { sub: String(usuario.id), usuario: usuario.usuario, rol: usuario.rol, cv: huella },
+    { sub: String(usuario.id), usuario: usuario.usuario, rol: usuario.rol, cv: huella, sid },
     secreto(),
     { algorithm: 'HS256', expiresIn: process.env.JWT_EXPIRA || '8h', issuer: EMISOR },
   );
@@ -56,6 +58,18 @@ function olvidarTodos() {
   cache.clear();
 }
 
+// Por qué la sesión ya no vale, en palabras para la persona (la página lo muestra en el login)
+function textoSesionCerrada(motivo) {
+  return {
+    otro_ingreso: 'Tu sesión se cerró porque ingresaste con tu usuario desde otro equipo o navegador.',
+    inactividad: `Tu sesión se cerró después de ${sesiones.minutos()} minutos sin uso.`,
+    salida: 'Saliste del sistema: volvé a iniciar sesión.',
+    admin: 'Un administrador cerró tu sesión.',
+    clave: 'La clave cambió: volvé a iniciar sesión.',
+    empresa_inactiva: 'Tu empresa está desactivada: consultá con el administrador.',
+  }[motivo] || 'Tu sesión ya no es válida: volvé a iniciar sesión.';
+}
+
 async function leerToken(req) {
   const [tipo, token] = String(req.headers.authorization || '').split(' ');
   if (tipo !== 'Bearer' || !token) throw new HttpError(401, 'Iniciá sesión: falta el token (Authorization: Bearer ...).');
@@ -71,8 +85,11 @@ async function leerToken(req) {
   if (usuario.bloqueado) throw new HttpError(401, 'Tu usuario está bloqueado por exceso de claves erróneas: pedile a un administrador que lo desbloquee.');
   if (usuario.rol !== 'general' && !usuario.empresa_activa) throw new HttpError(401, 'Tu empresa está desactivada: consultá con el administrador.');
   if (datos.cv !== usuario.huella) throw new HttpError(401, 'La clave cambió: volvé a iniciar sesión.');
+  // La sesión se controla en cada pedido (sin caché): cerrarla vale al instante
+  const sesion = await sesiones.controlar(datos.sid, usuario.id);
+  if (!sesion.ok) throw new HttpError(401, textoSesionCerrada(sesion.motivo));
   const { huella, ...sinHuella } = usuario;
-  return sinHuella;
+  return { ...sinHuella, sid: datos.sid };
 }
 
 const requireLogin = (req, res, next) => {

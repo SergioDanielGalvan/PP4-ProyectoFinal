@@ -6,7 +6,7 @@ const pool = require('../config/db');
 const ACCIONES = [
   'consulta', 'login', 'login_fallido', 'login_bloqueado', 'cambio_clave',
   'alta_usuario', 'modif_usuario', 'baja_usuario', 'alta_empresa', 'modif_empresa',
-  'sql_libre', 'ver_auditoria', 'borrar_periodo', 'otra',
+  'sql_libre', 'ver_auditoria', 'borrar_periodo', 'login_sin_lugar', 'salida', 'cerrar_sesion', 'otra',
 ];
 
 // Pedidos de escritura todavía en curso (las pruebas los esperan antes de cerrar la base)

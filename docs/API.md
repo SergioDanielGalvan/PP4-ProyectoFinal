@@ -31,8 +31,11 @@ fetch(`${API}/impo/periodos`, { headers: { Authorization: `Bearer ${localStorage
 
 | Método y ruta | Quién | Cuerpo / parámetros | Respuesta |
 |---|---|---|---|
-| `POST /auth/login` | todos | `usuario`, `clave` | `{ token, tipo, expira, usuario: { id, usuario, nombre, rol, empresa, empresa_nombre } }` |
-| `GET /auth/yo` | logueado | | `{ id, usuario, nombre, rol, empresa, empresa_nombre, ultimo_ingreso }` |
+| `POST /auth/login` | todos | `usuario`, `clave` | `{ token, tipo, expira, usuario: { id, usuario, nombre, rol, empresa, empresa_nombre, empresa_max_usuarios, empresa_max_conexiones } }`. 409 si la empresa no tiene conexiones libres |
+| `GET /auth/yo` | logueado | | `{ id, usuario, nombre, rol, empresa, empresa_nombre, empresa_max_usuarios, empresa_max_conexiones, ultimo_ingreso }` |
+| `POST /auth/salir` | logueado | | `{ ok }`: cierra la sesión y libera su conexión |
+| `GET /auth/sesiones` | general, admin | `?empresa=N` (sólo general) | `{ minutos, sesiones: [{ id, usuario, nombre, rol, empresa, empresa_nombre, cuenta, desde, ultima_actividad, ip, navegador, propia }] }`: las conexiones vigentes. El admin ve las de su empresa, sin las de los generales |
+| `DELETE /auth/sesiones/:id` | general, admin | | `{ ok, cerrada }`: la persona vuelve al login. La propia: 400 (usar Salir) |
 | `POST /auth/clave` | logueado | `actual`, `nueva` (10 a 72 caracteres, distinta de la actual) | `{ ok: true, token }`: guardar el token nuevo; los anteriores de ese usuario dejan de valer. Clave actual equivocada: 400 (cuenta para el freno de intentos del login) |
 | `GET /auth/usuarios` | general, admin | | lista de usuarios (sin claves), con `empresa`, `empresa_nombre`, `empresa_activa`. El admin ve sólo los de su empresa |
 | `POST /auth/usuarios` | general, admin | `usuario`, `nombre`, `clave`, `rol` (`general`/`admin`/`consulta`), `empresa` (sólo general; si no, la del que crea) | usuario creado (201) |
@@ -64,6 +67,18 @@ fetch(`${API}/impo/periodos`, { headers: { Authorization: `Bearer ${localStorage
   contador en cero. Sólo cuenta el login, no la clave pedida al cambiarla o al
   borrar un período. La lista de usuarios trae `bloqueado`, `bloqueado_en`,
   `intentos_fallidos` y `max_intentos`.
+- **Sesiones** (`db/12_sesiones.sql`): cada ingreso abre
+  una sesión en la base y el token la nombra (`sid`); la API la controla en cada
+  pedido. Un usuario tiene **una** sesión: entrar desde otro equipo cierra la
+  anterior, y su token responde 401 "Tu sesión se cerró porque ingresaste ...
+  desde otro equipo". Una sesión sin uso durante `SESION_MINUTOS` (180 por
+  defecto) vence (401). También se cierran al salir, al desactivar al usuario,
+  al cambiarle la clave un administrador, al bloquearlo y al desactivar su
+  empresa. El 401 trae el motivo en `error`, para mostrarlo en el login.
+- **Conexiones simultáneas** (`max_conexiones` de la empresa, n; `null` = sin
+  límite): con n sesiones vigentes, el login de otro usuario responde **409**.
+  n no puede superar `max_usuarios` (m). Los administradores generales no
+  cuentan ni tienen límite.
 - **Tope de usuarios** (`max_usuarios` de la empresa; `null` = sin tope): con
   esa cantidad de usuarios activos, dar de alta, activar o pasar un usuario
   activo a esa empresa responde **409**. Los que ya están siguen entrando.
@@ -253,10 +268,10 @@ sobre `empresa`): se desactivan.
 
 | Método y ruta | Cuerpo | Devuelve |
 |---|---|---|
-| `GET /empresas` | — | `[{ id, nombre, cuit, activa, creada_en, max_usuarios, max_intentos, usuarios, usuarios_activos, usuarios_bloqueados }]` por nombre |
-| `POST /empresas` | `nombre`; opcionales `id` (entero > 0; si falta, el siguiente libre), `cuit` (11 dígitos con verificador válido; se aceptan guiones), `max_usuarios` (1 a 100.000; sin enviar = sin tope) y `max_intentos` (1 a 50; sin enviar = 5; `null` = no bloquear) | empresa creada (201). 409 si el número o el CUIT ya existen |
-| `PATCH /empresas/:id` | cualquiera de `nombre`, `cuit` (vacío lo borra), `activa` (`true`/`false`, sin comillas), `max_usuarios`, `max_intentos` (`null` o vacío = sin límite) | empresa modificada |
+| `GET /empresas` | — | `[{ id, nombre, cuit, activa, creada_en, max_usuarios, max_intentos, max_conexiones, conexiones_en_uso, usuarios, usuarios_activos, usuarios_bloqueados }]` por nombre |
+| `POST /empresas` | `nombre`; opcionales `id` (entero > 0; si falta, el siguiente libre), `cuit` (11 dígitos con verificador válido; se aceptan guiones), `max_usuarios` (1 a 100.000; sin enviar = sin tope), `max_intentos` (1 a 50; sin enviar = 5; `null` = no bloquear) y `max_conexiones` (1 a 100.000, no más que `max_usuarios`; sin enviar = sin límite) | empresa creada (201). 409 si el número o el CUIT ya existen |
+| `PATCH /empresas/:id` | cualquiera de `nombre`, `cuit` (vacío lo borra), `activa` (`true`/`false`, sin comillas), `max_usuarios`, `max_intentos`, `max_conexiones` (`null` o vacío = sin límite) | empresa modificada. 400 si las conexiones superan el tope de usuarios |
 
 - No se puede desactivar la empresa propia (400).
-- Al activar o desactivar una empresa, los tokens de sus usuarios se vuelven a
-  controlar en el próximo pedido: desactivada, responden 401.
+- Al desactivar una empresa se cierran las sesiones de sus usuarios (salvo los
+  generales): sus tokens responden 401 y, al reactivarla, tienen que volver a entrar.

@@ -51,11 +51,21 @@ function mostrarSesion(usuario) {
     : '<button type="button" class="btn btn-sm btn-outline-light" id="ingresar">Ingresar</button>';
 }
 
-function pedirLogin() {
+// `motivo`: por qué hay que volver a entrar (la API lo dice en el 401: sesión
+// abierta en otro equipo, vencida por inactividad, cerrada por un administrador)
+function avisoLogin(texto, tipo) {
+  const e = $('#l-error');
+  e.classList.toggle('alert-danger', tipo === 'error');
+  e.classList.toggle('alert-warning', tipo !== 'error');
+  e.textContent = texto;
+  e.hidden = !texto;
+}
+
+function pedirLogin(motivo = '') {
   if (loginPendiente) return loginPendiente;
   loginPendiente = new Promise((resolve, reject) => {
     const dialogo = $('#login');
-    $('#l-error').hidden = true;
+    avisoLogin(motivo, 'aviso');
     // Escape cierra el diálogo: el pedido que esperaba el login falla con un mensaje
     dialogo.oncancel = () => { loginPendiente = null; reject(new Error('Hace falta iniciar sesión para ver esto.')); };
     dialogo.showModal();
@@ -67,7 +77,7 @@ function pedirLogin() {
         body: JSON.stringify({ usuario: $('#l-usuario').value, clave: $('#l-clave').value }),
       });
       const data = await resp.json();
-      if (!resp.ok) { $('#l-error').textContent = data.error; $('#l-error').hidden = false; return; }
+      if (!resp.ok) { avisoLogin(data.error, 'error'); return; }
       tokenEnMemoria = data.token;
       guardarToken(data.token);
       mostrarSesion(data.usuario);
@@ -86,6 +96,10 @@ $('#sesion').addEventListener('click', (e) => {
   if (boton.id === 'ingresar') { pedirLogin().catch(() => {}); return; }
   if (boton.id === 'mi-clave') { abrirCambioClave(); return; }
   if (boton.id !== 'salir') return;
+  // Avisarle a la API cierra la sesión y libera el lugar en las conexiones de la empresa
+  if (tokenEnMemoria) {
+    fetch('/api/auth/salir', { method: 'POST', headers: { Authorization: `Bearer ${tokenEnMemoria}` }, keepalive: true }).catch(() => {});
+  }
   tokenEnMemoria = null;
   guardarToken(null);
   mostrarSesion(null);
@@ -97,9 +111,10 @@ async function api(ruta, params = {}, reintento = true) {
   const headers = tokenEnMemoria ? { Authorization: `Bearer ${tokenEnMemoria}` } : {};
   const resp = await fetch(`${API}${ruta}${qs.size ? `?${qs}` : ''}`, { headers });
   if (resp.status === 401 && reintento) {
+    const motivo = tokenEnMemoria ? ((await resp.json().catch(() => ({}))).error || '') : '';
     tokenEnMemoria = null;
     guardarToken(null);
-    await pedirLogin();
+    await pedirLogin(motivo);
     return api(ruta, params, false);
   }
   const data = await resp.json();
@@ -114,9 +129,10 @@ async function enviar(metodo, ruta, cuerpo, reintento = true) {
   if (tokenEnMemoria) headers.Authorization = `Bearer ${tokenEnMemoria}`;
   const resp = await fetch(`/api${ruta}`, { method: metodo, headers, body: cuerpo === undefined ? undefined : JSON.stringify(cuerpo) });
   if (resp.status === 401 && reintento) {
+    const motivo = tokenEnMemoria ? ((await resp.json().catch(() => ({}))).error || '') : '';
     tokenEnMemoria = null;
     guardarToken(null);
-    await pedirLogin();
+    await pedirLogin(motivo);
     return enviar(metodo, ruta, cuerpo, false);
   }
   const data = await resp.json().catch(() => ({}));
@@ -132,7 +148,13 @@ async function enviar(metodo, ruta, cuerpo, reintento = true) {
 if (!tokenEnMemoria) mostrarSesion(null);
 if (tokenEnMemoria) {
   fetch('/api/auth/yo', { headers: { Authorization: `Bearer ${tokenEnMemoria}` } })
-    .then((r) => (r.ok ? r.json() : null)).then((u) => { if (u) mostrarSesion(u); else { tokenEnMemoria = null; guardarToken(null); mostrarSesion(null); } })
+    .then(async (r) => {
+      if (r.ok) { mostrarSesion(await r.json()); return; }
+      // La sesión guardada ya no vale (otro equipo, inactividad...): se avisa por qué
+      const motivo = r.status === 401 ? ((await r.json().catch(() => ({}))).error || '') : '';
+      tokenEnMemoria = null; guardarToken(null); mostrarSesion(null);
+      if (motivo) pedirLogin(motivo).catch(() => {});
+    })
     .catch(() => {});
 }
 
@@ -2287,7 +2309,60 @@ async function cargarUsuarios() {
   } catch (err) {
     mensaje(destino, err.status === 403 ? 'Sólo los administradores pueden ver los usuarios.' : err.message, true);
   }
+  cargarConexiones();
 }
+
+// ---------- conexiones activas (sesiones vigentes) ----------
+let listaConexiones = [];
+// "Chrome en Windows" a partir del User-Agent; lo justo para reconocer el equipo
+function navegadorCorto(ua) {
+  if (!ua) return '—';
+  const nav = /Edg\//.test(ua) ? 'Edge' : /OPR\//.test(ua) ? 'Opera' : /Firefox\//.test(ua) ? 'Firefox'
+    : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : 'Otro';
+  const so = /Windows/.test(ua) ? 'Windows' : /Android/.test(ua) ? 'Android' : /iPhone|iPad/.test(ua) ? 'iOS'
+    : /Mac OS/.test(ua) ? 'Mac' : /Linux/.test(ua) ? 'Linux' : '';
+  return so ? `${nav} en ${so}` : nav;
+}
+
+async function cargarConexiones() {
+  const destino = $('#r-conexiones');
+  try {
+    const general = esGeneral();
+    const r = await enviar('GET', '/auth/sesiones');
+    listaConexiones = r.sesiones;
+    const filas = listaConexiones.map((s) => `<tr>
+      <td class="codigo">${esc(s.usuario)}${s.propia ? ' <span class="badge text-bg-secondary">esta</span>' : ''}</td>
+      <td>${esc(s.nombre)}</td>
+      ${general ? `<td>${esc(s.empresa_nombre || `n.º ${s.empresa}`)}${s.cuenta ? '' : ' <span class="badge text-bg-light border">no cuenta</span>'}</td>` : ''}
+      <td>${esc(fecha(s.desde))}</td>
+      <td>${esc(fecha(s.ultima_actividad))}</td>
+      <td class="small">${esc(navegadorCorto(s.navegador))}<div class="text-secondary codigo">${esc(s.ip || '')}</div></td>
+      <td class="text-end">${s.propia ? '' : `<button type="button" class="btn btn-sm btn-outline-danger" data-id="${esc(s.id)}"><i class="bi bi-box-arrow-right"></i> Cerrar</button>`}</td>
+    </tr>`);
+    const tope = !general && usuarioActual && usuarioActual.empresa_max_conexiones;
+    const enUso = listaConexiones.filter((s) => s.cuenta).length;
+    destino.innerHTML = tabla([
+      { titulo: 'Usuario' }, { titulo: 'Nombre' }, ...(general ? [{ titulo: 'Empresa' }] : []),
+      { titulo: 'Desde' }, { titulo: 'Última actividad' }, { titulo: 'Equipo' }, { titulo: '' },
+    ], filas) + `<p class="nota">${tope ? `${enUso} de ${tope} conexiones simultáneas en uso${enUso >= tope ? ' (no entra nadie más hasta que alguien salga)' : ''}.` : `${listaConexiones.length} conexiones.`}
+      Una conexión sin uso durante ${r.minutos} minutos se cierra sola.${general ? ' Los administradores generales no cuentan para el límite de su empresa.' : ''}</p>`;
+  } catch (err) {
+    mensaje(destino, err.message, true);
+  }
+}
+
+$('#c-actualizar').addEventListener('click', cargarConexiones);
+
+$('#r-conexiones').addEventListener('click', async (e) => {
+  const b = e.target.closest('button[data-id]');
+  if (!b) return;
+  const s = listaConexiones.find((x) => x.id === b.dataset.id);
+  try {
+    await enviar('DELETE', `/auth/sesiones/${b.dataset.id}`);
+    avisoUsuarios(`Se cerró la conexión de ${s ? s.usuario : 'ese usuario'}: su página vuelve al ingreso y el lugar quedó libre.`);
+  } catch (err) { avisoUsuarios(err.message, 'danger'); }
+  cargarConexiones();
+});
 
 const modalUsuario = () => bootstrap.Modal.getOrCreateInstance($('#m-usuario'));
 const modalConfirmar = () => bootstrap.Modal.getOrCreateInstance($('#m-confirmar'));
@@ -2466,6 +2541,7 @@ async function cargarEmpresas() {
       <td>${esc(e.nombre)}${e.id === propia ? ' <span class="badge text-bg-secondary">la tuya</span>' : ''}</td>
       <td class="codigo">${esc(cuitLegible(e.cuit)) || '—'}</td>
       <td class="n">${num(e.usuarios_activos)}${e.max_usuarios ? ` <span class="small ${e.usuarios_activos >= e.max_usuarios ? 'text-danger fw-semibold' : 'text-secondary'}">/ ${num(e.max_usuarios)}</span>` : ''}${e.usuarios_bloqueados ? ` <span class="badge text-bg-danger">${e.usuarios_bloqueados} bloq.</span>` : ''}</td>
+      <td class="n">${num(e.conexiones_en_uso)}${e.max_conexiones ? ` <span class="small ${e.conexiones_en_uso >= e.max_conexiones ? 'text-danger fw-semibold' : 'text-secondary'}">/ ${num(e.max_conexiones)}</span>` : ''}</td>
       <td class="small">${e.max_intentos ? `a los ${e.max_intentos} errores` : 'nunca'}</td>
       <td>${e.activa ? '<span class="badge text-bg-success">Activa</span>' : '<span class="badge text-bg-secondary">Inactiva</span>'}</td>
       <td class="text-end text-nowrap">
@@ -2476,7 +2552,7 @@ async function cargarEmpresas() {
       </td></tr>`);
     destino.innerHTML = tabla([
       { titulo: 'N.º', n: true }, { titulo: 'Nombre' }, { titulo: 'CUIT' }, { titulo: 'Usuarios activos / tope', n: true },
-      { titulo: 'Bloqueo' }, { titulo: 'Estado' }, { titulo: '' },
+      { titulo: 'Conectados / máximo', n: true }, { titulo: 'Bloqueo' }, { titulo: 'Estado' }, { titulo: '' },
     ], filas) + `<p class="nota">${listaEmpresas.length} empresas. Bloqueo: cuántas claves erróneas seguidas bloquean a un usuario. Los administradores generales entran aunque su empresa esté desactivada.</p>`;
   } catch (err) {
     mensaje(destino, err.status === 403 ? 'Sólo el administrador general puede ver las empresas.' : err.message, true);
@@ -2497,6 +2573,7 @@ function abrirFormEmpresa(e) {
   $('#me-cuit').value = e ? cuitLegible(e.cuit) : '';
   $('#me-max-usuarios').value = e && e.max_usuarios ? e.max_usuarios : '';
   $('#me-max-intentos').value = e ? (e.max_intentos ?? '') : 5;
+  $('#me-max-conexiones').value = e && e.max_conexiones ? e.max_conexiones : '';
   modalEmpresa().show();
 }
 
@@ -2515,13 +2592,20 @@ $('#f-empresa').addEventListener('submit', async (ev) => {
   marcar($('#me-cuit'), Boolean(cuit) && !cuitCorrecto(cuit));
   const maxUsuarios = $('#me-max-usuarios').value.trim();
   const maxIntentos = $('#me-max-intentos').value.trim();
+  const maxConexiones = $('#me-max-conexiones').value.trim();
   marcar($('#me-max-usuarios'), Boolean(maxUsuarios) && !/^[1-9]\d{0,5}$/.test(maxUsuarios));
   marcar($('#me-max-intentos'), Boolean(maxIntentos) && !(/^\d{1,2}$/.test(maxIntentos) && +maxIntentos >= 1 && +maxIntentos <= 50));
+  const conexionesMal = Boolean(maxConexiones) && !/^[1-9]\d{0,5}$/.test(maxConexiones);
+  const superaTope = !conexionesMal && maxConexiones && maxUsuarios && +maxConexiones > +maxUsuarios;
+  $('#me-max-conexiones-error').textContent = superaTope
+    ? 'No puede superar el tope de usuarios activos.' : 'Un número entero mayor que cero.';
+  marcar($('#me-max-conexiones'), conexionesMal || Boolean(superaTope));
   if (!ok) return;
   const datos = {
     nombre, cuit: cuit.replace(/\D/g, ''),
     max_usuarios: maxUsuarios ? Number(maxUsuarios) : null,
     max_intentos: maxIntentos ? Number(maxIntentos) : null,
+    max_conexiones: maxConexiones ? Number(maxConexiones) : null,
   };
   $('#me-guardar').disabled = true;
   try {
@@ -2567,6 +2651,9 @@ const ACCIONES = {
   login: { texto: 'Ingreso', clase: 'text-bg-success' },
   login_fallido: { texto: 'Ingreso fallido', clase: 'text-bg-warning' },
   login_bloqueado: { texto: 'Ingreso bloqueado', clase: 'text-bg-danger' },
+  login_sin_lugar: { texto: 'Sin conexiones libres', clase: 'text-bg-warning' },
+  salida: { texto: 'Salida', clase: 'text-bg-secondary' },
+  cerrar_sesion: { texto: 'Cierre de conexión', clase: 'text-bg-primary' },
   cambio_clave: { texto: 'Cambio de clave', clase: 'text-bg-info' },
   alta_usuario: { texto: 'Alta de usuario', clase: 'text-bg-primary' },
   modif_usuario: { texto: 'Cambio de usuario', clase: 'text-bg-primary' },

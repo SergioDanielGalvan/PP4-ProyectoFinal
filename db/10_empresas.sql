@@ -24,8 +24,10 @@
 --  (en el SQL Editor, Run ejecuta sólo la sentencia del cursor: una por vez)
 -- =====================================================================
 
+-- IdEmpresa: el mismo número que en MARIA. Sin comentarios dentro de la
+-- sentencia: el SQL Editor de TiDB junta las líneas y un "--" se come el resto.
 CREATE TABLE IF NOT EXISTS comex.empresa (
-  IdEmpresa  INT UNSIGNED NOT NULL PRIMARY KEY,   -- el mismo número que en MARIA
+  IdEmpresa  INT UNSIGNED NOT NULL PRIMARY KEY,
   Nombre     VARCHAR(80) NOT NULL,
   Cuit       CHAR(11) CHARACTER SET ascii NULL UNIQUE,
   Activa     TINYINT(1) NOT NULL DEFAULT 1,

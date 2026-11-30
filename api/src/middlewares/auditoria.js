@@ -8,6 +8,7 @@
 //   autocompletado, lista de períodos, catálogos, /auth/yo): son ruido.
 // - AUDITORIA=false la apaga; AUDITORIA_DIAS (180) es cuánto se conserva.
 const auditoria = require('../models/auditoria.model');
+const sesiones = require('../models/sesiones.model');
 
 const SIN_REGISTRO = [
   /^\/health$/, /^\/auth\/yo$/, /^\/impo\/sugerencias\//, /^\/impo\/periodos$/, /^\/impo\/catalogos$/,
@@ -22,8 +23,11 @@ let ultimaPurga = 0;
 function accionDe(metodo, ruta, estado) {
   if (ruta === '/auth/login') {
     if (estado === 200) return 'login';
+    if (estado === 409) return 'login_sin_lugar';   // sin conexiones libres en la empresa
     return estado === 429 || estado === 423 ? 'login_bloqueado' : 'login_fallido';
   }
+  if (ruta === '/auth/salir') return 'salida';
+  if (/^\/auth\/sesiones\//.test(ruta) && metodo === 'DELETE') return 'cerrar_sesion';
   if (ruta === '/auth/clave') return 'cambio_clave';
   if (/^\/auth\/usuarios(\/|$)/.test(ruta) && metodo !== 'GET') {
     return { POST: 'alta_usuario', PATCH: 'modif_usuario', DELETE: 'baja_usuario' }[metodo] || 'otra';
@@ -90,6 +94,8 @@ function purgarSiCorresponde() {
   auditoria.purgar(dias)
     .then((n) => { if (n) console.log(`[auditoría] se borraron ${n} registros de más de ${dias} días`); })
     .catch((err) => console.error('[auditoría] no se pudo purgar:', err.sqlMessage || err.message));
+  // Las sesiones cerradas se conservan lo mismo que la auditoría
+  sesiones.purgar(dias).catch((err) => console.error('[sesiones] no se pudo purgar:', err.sqlMessage || err.message));
 }
 
 function auditar(req, res, next) {

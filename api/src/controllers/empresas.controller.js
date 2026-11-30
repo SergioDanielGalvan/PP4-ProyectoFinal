@@ -3,6 +3,7 @@
 // pero sus usuarios no pueden entrar.
 const empresas = require('../models/empresas.model');
 const { olvidarTodos } = require('../middlewares/auth');
+const sesiones = require('../models/sesiones.model');
 const { HttpError } = require('../middlewares/errors');
 
 const handler = (fn) => (req, res, next) => fn(req, res, next).catch(next);
@@ -36,6 +37,7 @@ function idValido(v) {
 const LIMITES = {
   max_usuarios: { max: 100000, texto: 'El tope de usuarios es un número entero de 1 a 100000 (vacío = sin tope).' },
   max_intentos: { max: 50, texto: 'Los intentos antes del bloqueo van de 1 a 50 (vacío = no se bloquea).' },
+  max_conexiones: { max: 100000, texto: 'Las conexiones simultáneas son un número entero de 1 a 100000 (vacío = sin límite).' },
 };
 function limite(v, campo) {
   if (v === undefined) return undefined;
@@ -45,6 +47,13 @@ function limite(v, campo) {
   return n;
 }
 const textoLimite = (v) => (v === null || v === undefined ? 'sin límite' : String(v));
+
+// Conexiones simultáneas (n) <= usuarios activos permitidos (m), si hay tope
+function controlarConexiones(n, m) {
+  if (n !== null && n !== undefined && m !== null && m !== undefined && n > m) {
+    throw new HttpError(400, `Las conexiones simultáneas (${n}) no pueden superar el tope de usuarios activos (${m}).`);
+  }
+}
 
 const listar = handler(async (req, res) => {
   res.json(await empresas.listar());
@@ -59,11 +68,13 @@ const crear = handler(async (req, res) => {
     cuit: cuitValido(req.body?.cuit),
     maxUsuarios: limite(req.body?.max_usuarios, 'max_usuarios') ?? null,
     maxIntentos: limite(req.body?.max_intentos, 'max_intentos'),
+    maxConexiones: limite(req.body?.max_conexiones, 'max_conexiones') ?? null,
   };
   if (datos.maxIntentos === undefined) datos.maxIntentos = 5;
+  controlarConexiones(datos.maxConexiones, datos.maxUsuarios);
   res.locals.auditoria = {
     detalle: `empresa ${datos.id ?? '(nueva)'}: ${datos.nombre}, tope de usuarios ${textoLimite(datos.maxUsuarios)}, `
-      + `intentos antes del bloqueo ${textoLimite(datos.maxIntentos)}`,
+      + `intentos antes del bloqueo ${textoLimite(datos.maxIntentos)}, conexiones ${textoLimite(datos.maxConexiones)}`,
   };
   try {
     res.status(201).json(await empresas.crear(datos));
@@ -87,6 +98,10 @@ const modificar = handler(async (req, res) => {
   if (req.body?.cuit !== undefined) cambios.cuit = cuitValido(req.body.cuit);
   cambios.maxUsuarios = limite(req.body?.max_usuarios, 'max_usuarios');
   cambios.maxIntentos = limite(req.body?.max_intentos, 'max_intentos');
+  cambios.maxConexiones = limite(req.body?.max_conexiones, 'max_conexiones');
+  controlarConexiones(
+    cambios.maxConexiones !== undefined ? cambios.maxConexiones : actual.max_conexiones,
+    cambios.maxUsuarios !== undefined ? cambios.maxUsuarios : actual.max_usuarios);
   if (req.body?.activa !== undefined) {
     if (typeof req.body.activa !== 'boolean') throw new HttpError(400, 'activa va true o false (sin comillas).');
     if (!req.body.activa && id === req.usuario.empresa) throw new HttpError(400, 'No podés desactivar tu propia empresa.');
@@ -102,9 +117,14 @@ const modificar = handler(async (req, res) => {
   if (cambios.maxIntentos !== undefined && cambios.maxIntentos !== actual.max_intentos) {
     partes.push(`intentos antes del bloqueo ${textoLimite(actual.max_intentos)} → ${textoLimite(cambios.maxIntentos)}`);
   }
+  if (cambios.maxConexiones !== undefined && cambios.maxConexiones !== actual.max_conexiones) {
+    partes.push(`conexiones ${textoLimite(actual.max_conexiones)} → ${textoLimite(cambios.maxConexiones)}`);
+  }
   res.locals.auditoria = { detalle: `empresa ${id}: ${partes.join(', ') || 'sin cambios'}` };
   try {
     const r = await empresas.actualizar(id, cambios);
+    // Desactivada: sus sesiones se cierran y liberan los lugares
+    if (cambios.activa === false && actual.activa) await sesiones.cerrarDeEmpresa(id, 'empresa_inactiva');
     // Los datos de la empresa viajan con cada usuario en la caché del token (activa,
     // nombre, tope): se vacía para que los cambios valgan ya, no dentro de un minuto
     olvidarTodos();
@@ -115,4 +135,4 @@ const modificar = handler(async (req, res) => {
   }
 });
 
-module.exports = { listar, crear, modificar, cuitValido, limite };
+module.exports = { listar, crear, modificar, cuitValido, limite, controlarConexiones };

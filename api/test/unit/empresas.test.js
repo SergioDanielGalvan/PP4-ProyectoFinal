@@ -1,7 +1,7 @@
 // Validación del CUIT de una empresa (11 dígitos y dígito verificador) y de sus límites
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { cuitValido, limite } = require('../../src/controllers/empresas.controller');
+const { cuitValido, limite, controlarConexiones } = require('../../src/controllers/empresas.controller');
 const pool = require('../../src/config/db');
 
 test.after(() => pool.end());   // el controlador abre el pool al cargarse
@@ -30,4 +30,12 @@ test('límites: rechaza cero, negativos, decimales, texto y valores fuera de ran
   for (const [v, campo] of [[0, 'max_intentos'], [-1, 'max_usuarios'], [2.5, 'max_usuarios'], ['diez', 'max_intentos'], [51, 'max_intentos'], [100001, 'max_usuarios']]) {
     assert.throws(() => limite(v, campo), { status: 400 }, `${campo}=${v}`);
   }
+});
+
+test('conexiones simultáneas: no pueden superar el tope de usuarios, salvo que alguno sea sin límite', () => {
+  assert.doesNotThrow(() => controlarConexiones(3, 5));
+  assert.doesNotThrow(() => controlarConexiones(5, 5));
+  assert.doesNotThrow(() => controlarConexiones(10, null));
+  assert.doesNotThrow(() => controlarConexiones(null, 2));
+  assert.throws(() => controlarConexiones(6, 5), { status: 400 });
 });

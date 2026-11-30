@@ -169,6 +169,12 @@ Roles: **general** (toda la plataforma: empresas, períodos, SQL libre),
    erróneas que bloquean a un usuario (por defecto 5); se cambian en la
    pestaña Empresas. Un usuario bloqueado lo desbloquea un administrador en
    Usuarios, o `node scripts/crear-usuario.js --usuario X --desbloquear`.
+4. **Sesiones y conexiones simultáneas:** `db/12_sesiones.sql` en MariaDB y en
+   TiDB (de a una sentencia; el GRANT con el usuario con prefijo). Un usuario
+   tiene una sola sesión (entrar desde otro equipo cierra la anterior), y cada
+   empresa puede limitar cuántos se conectan a la vez (pestaña Empresas). Las
+   sesiones sin uso vencen a los `SESION_MINUTOS` (180 por defecto: 3 horas). Después de
+   subirlo, todos tienen que volver a entrar una vez.
 
 ## Auditoría (pestaña Actividad)
 

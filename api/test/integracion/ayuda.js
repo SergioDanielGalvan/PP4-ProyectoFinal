@@ -27,12 +27,14 @@ async function prepararAdmin() {
 // terminar (la API no tiene permiso para borrar empresas): se reusa en cada corrida
 // y queda desactivada, sin usuarios.
 // Cada archivo de pruebas que cambia una empresa usa la suya, porque los archivos
-// corren en paralelo: 999999 empresas.test.js, 999998 limites.test.js.
+// corren en paralelo: 999999 empresas.test.js, 999998 limites.test.js,
+// 999997 sesiones.test.js.
 const EMPRESA_PRUEBA = 999999;
 const EMPRESA_LIMITES = 999998;
+const EMPRESA_SESIONES = 999997;
 async function prepararEmpresaPrueba(id = EMPRESA_PRUEBA) {
   await pool.query(`INSERT INTO empresa (IdEmpresa, Nombre, Activa) VALUES (?, ?, 1)
-    ON DUPLICATE KEY UPDATE Activa = 1, MaxUsuarios = NULL, MaxIntentos = 5`, [id, `Empresa de prueba ${id} (pruebas automáticas)`]);
+    ON DUPLICATE KEY UPDATE Activa = 1, MaxUsuarios = NULL, MaxIntentos = 5, MaxConexiones = NULL`, [id, `Empresa de prueba ${id} (pruebas automáticas)`]);
   return id;
 }
 
@@ -40,9 +42,12 @@ async function prepararEmpresaPrueba(id = EMPRESA_PRUEBA) {
 // registraron en la auditoría (espera antes a que terminen de escribirse)
 async function limpiar() {
   await auditoria.esperarPendientes();
+  // las sesiones de los usuarios de prueba, antes de borrar los usuarios
+  await pool.query(`DELETE s FROM sesiones s JOIN usuarios u ON u.IdUsuario = s.IdUsuario
+    WHERE u.Usuario LIKE 'test\\_%' AND u.Usuario LIKE ?`, [`%\\_${sufijo}`]);
   await pool.query("DELETE FROM usuarios WHERE Usuario LIKE 'test\\_%' AND Usuario LIKE ?", [`%\\_${sufijo}`]);
   await pool.query("DELETE FROM auditoria WHERE Usuario LIKE 'test\\_%' AND Usuario LIKE ?", [`%\\_${sufijo}`]);
-  await pool.query('UPDATE empresa SET Activa = 0 WHERE IdEmpresa IN (?, ?)', [EMPRESA_PRUEBA, EMPRESA_LIMITES]);
+  await pool.query('UPDATE empresa SET Activa = 0 WHERE IdEmpresa IN (?, ?, ?)', [EMPRESA_PRUEBA, EMPRESA_LIMITES, EMPRESA_SESIONES]);
 }
 
-module.exports = { app, pool, auditoria, request, PREFIJO, sufijo, ADMIN, sinBase, prepararAdmin, prepararEmpresaPrueba, EMPRESA_PRUEBA, EMPRESA_LIMITES, limpiar };
+module.exports = { app, pool, auditoria, request, PREFIJO, sufijo, ADMIN, sinBase, prepararAdmin, prepararEmpresaPrueba, EMPRESA_PRUEBA, EMPRESA_LIMITES, EMPRESA_SESIONES, limpiar };
