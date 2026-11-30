@@ -7,6 +7,7 @@ const router = Router();
 router.post('/login', ctrl.login);
 router.get('/yo', requireLogin, ctrl.yo);
 router.post('/salir', requireLogin, ctrl.salir);
+router.post('/latido', requireLogin, ctrl.latido);
 router.get('/sesiones', requireRol('general', 'admin'), ctrl.listarSesiones);
 router.delete('/sesiones/:id', requireRol('general', 'admin'), ctrl.cerrarSesion);
 router.post('/clave', requireLogin, ctrl.cambiarClave);

@@ -10,8 +10,9 @@
 --      n+1 no entra. Puede haber más usuarios dados de alta (MaxUsuarios, m)
 --      que conexiones: n <= m. NULL = sin límite. Los administradores
 --      generales no cuentan ni tienen límite (Cuenta = 0);
---    - una sesión sin uso durante SESION_MINUTOS (variable del servidor, 180 por
---      defecto: 3 horas) vence y libera el lugar;
+--    - mientras la página está abierta manda un latido cada 5 minutos; una
+--      sesión sin señal durante SESION_MINUTOS (15 por defecto) vence y libera
+--      el lugar: es quien cerró la pestaña o el navegador sin Salir;
 --    - Salir la cierra en el momento ('salida'), y un administrador puede cerrar
 --      cualquiera de su empresa ('admin').
 --

@@ -62,7 +62,7 @@ function olvidarTodos() {
 function textoSesionCerrada(motivo) {
   return {
     otro_ingreso: 'Tu sesión se cerró porque ingresaste con tu usuario desde otro equipo o navegador.',
-    inactividad: `Tu sesión se cerró después de ${sesiones.minutos()} minutos sin uso.`,
+    inactividad: `Tu sesión se cerró: la página estuvo cerrada o sin conexión más de ${sesiones.minutos()} minutos.`,
     salida: 'Saliste del sistema: volvé a iniciar sesión.',
     admin: 'Un administrador cerró tu sesión.',
     clave: 'La clave cambió: volvé a iniciar sesión.',

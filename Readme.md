@@ -173,7 +173,8 @@ Roles: **general** (toda la plataforma: empresas, períodos, SQL libre),
    TiDB (de a una sentencia; el GRANT con el usuario con prefijo). Un usuario
    tiene una sola sesión (entrar desde otro equipo cierra la anterior), y cada
    empresa puede limitar cuántos se conectan a la vez (pestaña Empresas). Las
-   sesiones sin uso vencen a los `SESION_MINUTOS` (180 por defecto: 3 horas). Después de
+   páginas abiertas mandan un latido cada 5 minutos, y una sesión sin señal vence
+   a los `SESION_MINUTOS` (15 por defecto) y libera el lugar. Después de
    subirlo, todos tienen que volver a entrar una vez.
 
 ## Auditoría (pestaña Actividad)

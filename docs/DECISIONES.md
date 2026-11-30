@@ -593,11 +593,23 @@ controla en cada pedido, sin caché, para que cerrarla valga al instante.
   cuentan las sesiones vigentes de la empresa dentro de una transacción que
   bloquea la fila de la empresa (`SELECT ... FOR UPDATE`); sin eso, dos ingresos
   al mismo tiempo podían ocupar el mismo último lugar.
-- **Vencimiento por inactividad** (`SESION_MINUTOS`, 180 por defecto: 3
-  horas): imprescindible, porque quien cierra el
-  navegador sin Salir dejaría su lugar ocupado para siempre. La última actividad
-  se graba como mucho una vez por minuto. Las vencidas no necesitan un proceso
-  que las cierre: dejan de contar solas.
+- **Latido y vencimiento.** Cerrar la pestaña o el navegador no se puede
+  detectar de forma confiable (no siempre hay aviso: cuelgue, corte de luz,
+  PC apagada). Por eso la página manda un latido (`POST /auth/latido`) cada
+  `SESION_LATIDO_S` segundos (300) mientras está abierta, y una sesión sin señal
+  durante `SESION_MINUTOS` (15) vence y libera el lugar. Sin latido, el
+  vencimiento tendría que ser largo (horas) para no echar a quien lee una
+  pantalla sin tocar nada, y una pestaña cerrada retendría la licencia todo
+  ese tiempo. El latido también hace que la pantalla vieja se entere en menos
+  de 5 minutos de que se ingresó desde otro equipo o de que un administrador
+  la cerró. La última actividad se graba como mucho una vez por minuto, y los
+  latidos no quedan en la Actividad. Las vencidas dejan de contar solas.
+- **Polling y no WebSocket.** Un socket avisaría al instante, pero pide una
+  conexión abierta por usuario, autenticarla, reconectar cuando se corta, y
+  Render corta las inactivas; igual haría falta el vencimiento. Para un aviso
+  de hasta 5 minutos, un pedido periódico alcanza. Se descartó también avisar
+  al cerrar la pestaña (`pagehide` + `sendBeacon`): salta al recargar o navegar
+  y a veces no salta al cerrar.
 - **Salir** avisa a la API, que cierra la sesión y libera el lugar.
 - **Los administradores** ven las conexiones activas (el de empresa, las de la
   suya) y pueden cerrar cualquiera, para destrabar un lugar sin esperar.

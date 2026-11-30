@@ -5,13 +5,13 @@
 // - Nunca se guardan claves ni tokens: de los cuerpos sólo se toma lo que el
 //   controlador deja en res.locals.auditoria (por ejemplo "rol consulta → admin").
 // - No se registran los pedidos automáticos de la página (sugerencias del
-//   autocompletado, lista de períodos, catálogos, /auth/yo): son ruido.
+//   autocompletado, lista de períodos, catálogos, /auth/yo, latidos): son ruido.
 // - AUDITORIA=false la apaga; AUDITORIA_DIAS (180) es cuánto se conserva.
 const auditoria = require('../models/auditoria.model');
 const sesiones = require('../models/sesiones.model');
 
 const SIN_REGISTRO = [
-  /^\/health$/, /^\/auth\/yo$/, /^\/impo\/sugerencias\//, /^\/impo\/periodos$/, /^\/impo\/catalogos$/,
+  /^\/health$/, /^\/auth\/yo$/, /^\/auth\/latido$/, /^\/impo\/sugerencias\//, /^\/impo\/periodos$/, /^\/impo\/catalogos$/,
 ];
 
 // Dónde viene la lista principal en las respuestas que son objetos

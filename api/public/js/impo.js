@@ -24,6 +24,38 @@ let tokenEnMemoria = leerToken();
 let usuarioActual = null;
 let loginPendiente = null;
 
+// ---------- latido de la sesión ----------
+// Mientras la página está abierta avisa cada latido_s segundos (300) que sigue acá:
+// así una pestaña cerrada sin Salir libera su lugar a los 15 minutos, y esta
+// pantalla se entera en minutos si la sesión se cerró (otro equipo, un
+// administrador). Si la API responde 401, vuelve al ingreso con el motivo.
+let latidoTimer = null;
+let latidoEnCurso = false;
+function detenerLatido() {
+  if (latidoTimer) clearInterval(latidoTimer);
+  latidoTimer = null;
+}
+function iniciarLatido(segundos) {
+  detenerLatido();
+  if (!tokenEnMemoria) return;
+  latidoTimer = setInterval(async () => {
+    if (latidoEnCurso || loginPendiente || !tokenEnMemoria) return;
+    latidoEnCurso = true;
+    try {
+      const r = await fetch('/api/auth/latido', { method: 'POST', headers: { Authorization: `Bearer ${tokenEnMemoria}` } });
+      if (r.status === 401) {
+        const motivo = (await r.json().catch(() => ({}))).error || '';
+        tokenEnMemoria = null;
+        guardarToken(null);
+        mostrarSesion(null);
+        pedirLogin(motivo).catch(() => {});
+      }
+    } catch { /* sin red: el próximo latido vuelve a probar */ } finally {
+      latidoEnCurso = false;
+    }
+  }, Math.max(30, Number(segundos) || 300) * 1000);
+}
+
 function mostrarSesion(usuario) {
   // Pestañas según el rol (la API igual lo controla):
   //   general  todo: empresas, usuarios y actividad de todas, períodos
@@ -40,6 +72,8 @@ function mostrarSesion(usuario) {
   const abierta = document.querySelector('[role="tab"][aria-selected="true"]');
   if (abierta && abierta.hidden) document.querySelector('[role="tab"]:not([hidden])').click();
   usuarioActual = usuario || null;
+  if (usuario && tokenEnMemoria) iniciarLatido(usuario.sesion && usuario.sesion.latido_s);
+  else detenerLatido();
   const s = $('#sesion');
   s.hidden = false;
   // Sin sesión se ofrece ingresar: con AUTH_ENABLED=false las consultas
@@ -80,7 +114,7 @@ function pedirLogin(motivo = '') {
       if (!resp.ok) { avisoLogin(data.error, 'error'); return; }
       tokenEnMemoria = data.token;
       guardarToken(data.token);
-      mostrarSesion(data.usuario);
+      mostrarSesion({ ...data.usuario, sesion: data.sesion });
       $('#l-clave').value = '';
       dialogo.close();
       loginPendiente = null;
@@ -2345,7 +2379,7 @@ async function cargarConexiones() {
       { titulo: 'Usuario' }, { titulo: 'Nombre' }, ...(general ? [{ titulo: 'Empresa' }] : []),
       { titulo: 'Desde' }, { titulo: 'Última actividad' }, { titulo: 'Equipo' }, { titulo: '' },
     ], filas) + `<p class="nota">${tope ? `${enUso} de ${tope} conexiones simultáneas en uso${enUso >= tope ? ' (no entra nadie más hasta que alguien salga)' : ''}.` : `${listaConexiones.length} conexiones.`}
-      Una conexión sin uso durante ${r.minutos} minutos se cierra sola.${general ? ' Los administradores generales no cuentan para el límite de su empresa.' : ''}</p>`;
+      Si alguien cierra la página sin Salir, su conexión se libera sola a los ${r.minutos} minutos.${general ? ' Los administradores generales no cuentan para el límite de su empresa.' : ''}</p>`;
   } catch (err) {
     mensaje(destino, err.message, true);
   }

@@ -66,11 +66,27 @@ describe('Sesiones: una por usuario y conexiones simultáneas por empresa', { sk
     assert.equal(e.conexiones_en_uso, 2);
   });
 
-  test('una sesión sin uso durante SESION_MINUTOS vence y libera el lugar', async () => {
+  test('el latido renueva la sesión y no queda en la Actividad', async () => {
+    const t = (await login(USR(2)).expect(200)).body.token;
+    await pool.query('UPDATE sesiones SET UltimaActividad = NOW() - INTERVAL 5 MINUTE WHERE IdSesion = ?', [sidDe(t)]);
+    const r = await request(app).post('/api/auth/latido').set(con(t)).expect(200);
+    assert.ok(r.body.latido_s * 3 <= r.body.minutos * 60, 'entran al menos tres latidos antes de vencer');
+    const [[s]] = await pool.query('SELECT UltimaActividad > NOW() - INTERVAL 1 MINUTE AS renovada FROM sesiones WHERE IdSesion = ?', [sidDe(t)]);
+    assert.equal(Number(s.renovada), 1);
+    await new Promise((listo) => { setTimeout(listo, 300); });
+    const [[a]] = await pool.query("SELECT COUNT(*) AS n FROM auditoria WHERE Ruta = '/auth/latido'");
+    assert.equal(Number(a.n), 0);
+    // con la sesión cerrada, el latido trae el motivo
+    await request(app).post('/api/auth/salir').set(con(t)).expect(200);
+    const x = await request(app).post('/api/auth/latido').set(con(t)).expect(401);
+    assert.match(x.body.error, /Saliste/);
+  });
+
+  test('una sesión sin señal durante SESION_MINUTOS vence y libera el lugar', async () => {
     const t2 = (await login(USR(2)).expect(200)).body.token;   // reemplaza su sesión anterior
     await pool.query('UPDATE sesiones SET UltimaActividad = NOW() - INTERVAL 2 DAY WHERE IdSesion = ?', [sidDe(t2)]);
     const r = await yo(t2).expect(401);
-    assert.match(r.body.error, /sin uso/);
+    assert.match(r.body.error, /cerrada o sin conexión/);
     const t3 = (await login(USR(3)).expect(200)).body.token;     // el lugar quedó libre
     await yo(t3).expect(200);
   });

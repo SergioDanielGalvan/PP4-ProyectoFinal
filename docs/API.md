@@ -31,9 +31,10 @@ fetch(`${API}/impo/periodos`, { headers: { Authorization: `Bearer ${localStorage
 
 | Método y ruta | Quién | Cuerpo / parámetros | Respuesta |
 |---|---|---|---|
-| `POST /auth/login` | todos | `usuario`, `clave` | `{ token, tipo, expira, usuario: { id, usuario, nombre, rol, empresa, empresa_nombre, empresa_max_usuarios, empresa_max_conexiones } }`. 409 si la empresa no tiene conexiones libres |
+| `POST /auth/login` | todos | `usuario`, `clave` | `{ token, tipo, expira, usuario: { id, usuario, nombre, rol, empresa, empresa_nombre, empresa_max_usuarios, empresa_max_conexiones }, sesion: { minutos, latido_s } }`. 409 si la empresa no tiene conexiones libres |
 | `GET /auth/yo` | logueado | | `{ id, usuario, nombre, rol, empresa, empresa_nombre, empresa_max_usuarios, empresa_max_conexiones, ultimo_ingreso }` |
 | `POST /auth/salir` | logueado | | `{ ok }`: cierra la sesión y libera su conexión |
+| `POST /auth/latido` | logueado | | `{ ok, minutos, latido_s }`: "la página sigue abierta"; renueva la sesión. 401 con el motivo si se cerró (otro equipo, administrador, vencida). No queda en la Actividad |
 | `GET /auth/sesiones` | general, admin | `?empresa=N` (sólo general) | `{ minutos, sesiones: [{ id, usuario, nombre, rol, empresa, empresa_nombre, cuenta, desde, ultima_actividad, ip, navegador, propia }] }`: las conexiones vigentes. El admin ve las de su empresa, sin las de los generales |
 | `DELETE /auth/sesiones/:id` | general, admin | | `{ ok, cerrada }`: la persona vuelve al login. La propia: 400 (usar Salir) |
 | `POST /auth/clave` | logueado | `actual`, `nueva` (10 a 72 caracteres, distinta de la actual) | `{ ok: true, token }`: guardar el token nuevo; los anteriores de ese usuario dejan de valer. Clave actual equivocada: 400 (cuenta para el freno de intentos del login) |
@@ -71,8 +72,9 @@ fetch(`${API}/impo/periodos`, { headers: { Authorization: `Bearer ${localStorage
   una sesión en la base y el token la nombra (`sid`); la API la controla en cada
   pedido. Un usuario tiene **una** sesión: entrar desde otro equipo cierra la
   anterior, y su token responde 401 "Tu sesión se cerró porque ingresaste ...
-  desde otro equipo". Una sesión sin uso durante `SESION_MINUTOS` (180 por
-  defecto) vence (401). También se cierran al salir, al desactivar al usuario,
+  desde otro equipo". La página manda `POST /auth/latido` cada
+  `SESION_LATIDO_S` segundos (300) mientras está abierta; una sesión sin señal
+  durante `SESION_MINUTOS` (15) vence (401): cerró la pestaña sin Salir. También se cierran al salir, al desactivar al usuario,
   al cambiarle la clave un administrador, al bloquearlo y al desactivar su
   empresa. El 401 trae el motivo en `error`, para mostrarlo en el login.
 - **Conexiones simultáneas** (`max_conexiones` de la empresa, n; `null` = sin

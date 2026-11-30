@@ -136,14 +136,28 @@ const login = handler(async (req, res) => {
       empresa: u.empresa, empresa_nombre: u.empresa_nombre, empresa_max_usuarios: u.empresa_max_usuarios,
       empresa_max_conexiones: u.empresa_max_conexiones,
     },
+    sesion: datosSesion(),
   });
 });
+
+// Para la página: cada cuánto manda el latido y a los cuántos minutos vence
+const datosSesion = () => ({ minutos: sesiones.minutos(), latido_s: sesiones.latidoSegundos() });
 
 const yo = handler(async (req, res) => {
   const {
     id, usuario, nombre, rol, ultimo_ingreso, empresa, empresa_nombre, empresa_max_usuarios, empresa_max_conexiones,
   } = req.usuario;
-  res.json({ id, usuario, nombre, rol, ultimo_ingreso, empresa, empresa_nombre, empresa_max_usuarios, empresa_max_conexiones });
+  res.json({
+    id, usuario, nombre, rol, ultimo_ingreso, empresa, empresa_nombre, empresa_max_usuarios, empresa_max_conexiones,
+    sesion: datosSesion(),
+  });
+});
+
+// POST /api/auth/latido: la página avisa cada latido_s segundos que sigue abierta.
+// No hace nada propio: requireLogin ya controló la sesión y renovó su actividad
+// (si la sesión se cerró o venció, respondió 401 con el motivo antes de llegar acá).
+const latido = handler(async (req, res) => {
+  res.json({ ok: true, ...datosSesion() });
 });
 
 // POST /api/auth/salir: cierra la sesión y libera su lugar en las conexiones
@@ -347,4 +361,4 @@ const eliminarUsuario = handler(async (req, res) => {
   res.json({ ok: true, eliminado: actual.usuario });
 });
 
-module.exports = { MENSAJE_BLOQUEADO, login, yo, salir, listarSesiones, cerrarSesion, cambiarClave, verificarClavePropia, listarUsuarios, crearUsuario, modificarUsuario, eliminarUsuario, hashear, claveValida, nombreUsuario, rolValido, empresaValida, esGeneral };
+module.exports = { MENSAJE_BLOQUEADO, login, yo, latido, salir, listarSesiones, cerrarSesion, cambiarClave, verificarClavePropia, listarUsuarios, crearUsuario, modificarUsuario, eliminarUsuario, hashear, claveValida, nombreUsuario, rolValido, empresaValida, esGeneral };

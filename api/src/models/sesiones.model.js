@@ -7,10 +7,20 @@
 const crypto = require('crypto');
 const pool = require('../config/db');
 
-// Minutos sin uso que cierran una sesión (180 = 3 horas)
+// Minutos sin señal que cierran una sesión. Mientras la página está abierta
+// manda un latido cada latidoSegundos(), así que vencer significa, en la
+// práctica, "cerró la pestaña o el navegador sin Salir".
 function minutos() {
-  const n = Number(process.env.SESION_MINUTOS || 180);
-  return Number.isInteger(n) && n > 0 && n <= 24 * 60 ? n : 180;
+  const n = Number(process.env.SESION_MINUTOS || 15);
+  return Number.isInteger(n) && n > 0 && n <= 24 * 60 ? n : 15;
+}
+
+// Cada cuánto la página avisa que sigue abierta (POST /auth/latido). Tiene que
+// entrar varias veces en minutos(): como mucho, un tercio.
+function latidoSegundos() {
+  const n = Number(process.env.SESION_LATIDO_S || 300);
+  const max = Math.floor((minutos() * 60) / 3);
+  return Number.isInteger(n) && n >= 30 ? Math.min(n, max) : Math.min(300, max);
 }
 // La última actividad se guarda como mucho una vez por minuto por sesión
 const ACTIVIDAD_CADA_S = 60;
@@ -137,5 +147,6 @@ async function purgar(dias) {
 }
 
 module.exports = {
-  abrir, controlar, cerrar, cerrarDeUsuario, cerrarDeEmpresa, listarVigentes, buscar, purgar, minutos, SQL_EN_USO,
+  abrir, controlar, cerrar, cerrarDeUsuario, cerrarDeEmpresa, listarVigentes, buscar, purgar, minutos, latidoSegundos,
+  SQL_EN_USO,
 };
